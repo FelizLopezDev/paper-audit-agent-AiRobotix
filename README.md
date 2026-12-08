@@ -8,16 +8,19 @@ Sistema automatizado, determinista y resiliente de auditoría científica multi-
 
 ```mermaid
 flowchart LR
-    A["1. Ingesta Determinista\n(src/ingestor.py)"] --> B["2. Sandbox Aislado\n(src/sandbox.py)"]
+    A["1. Ingesta Determinista\n(src/ingestor.py)"] --> F["1b. Fetcher de Recursos Abiertos\nRegla 5(a)(ii) / 5(b)\n(src/resource_fetcher.py)"]
+    F --> B["2. Sandbox Aislado\n(src/sandbox.py)"]
     A --> C["3. Cliente Gemini + Cascada\n(src/gemini_client.py\nsrc/auditor.py)"]
+    F --> C
     B --> C
     C --> D["4. Validador Anti-Alucinaciones\n(src/validator.py\nsrc/schemas.py)"]
     D --> E["5. Orquestador Paralelo y Síntesis\n(run_audit.py\nsrc/synthesizer.py)"]
 ```
 
-1. **Etapa 1 — Ingesta Determinista y Anclaje (`src/ingestor.py`):**
-   - Descubre recursivamente manuscritos y artefactos (`.pdf`, `.csv`, `.tsv`, `.py`, `.r`/`.R`, `.ipynb`, `.sh`, `.json`, `.txt`, `.md`) tanto en la raíz del paper como en subcarpetas (`data/`, `supplements/`, `code/`, etc.).
+1. **Etapa 1 — Ingesta Determinista, Resolución de Recursos Externos y Anclaje (`src/ingestor.py` y `src/resource_fetcher.py`):**
+   - Descubre recursivamente manuscritos y artefactos locales (`.pdf`, `.csv`, `.tsv`, `.py`, `.r`/`.R`, `.ipynb`, `.sh`, `.json`, `.txt`, `.md`) tanto en la raíz del paper como en subcarpetas (`data/`, `supplements/`, `code/`, etc.).
    - Extrae cada página PDF con PyMuPDF anteponiendo anclas exactas `[PAGE X]` (base 1) y numera archivos de código/datos como `L001:`, `L002:`, ..., registrando los límites exactos (`total_pages` y `total_lines`) en `manifest["files"]`.
+   - **Resolución condicional de recursos abiertos — Regla 5(a)(ii) y Regla 5(b) (`src/resource_fetcher.py`):** Se activa **únicamente** cuando la carpeta del paper contiene solo PDF (sin archivos locales de datos o código, añadiendo 0 ms de latencia cuando ya existen `data/` o `code/`). Extrae URLs explícitas citadas por los autores (`github.com`, `zenodo.org`, `figshare.com`, `osf.io`, `datadryad.org` o enlaces directos `.csv`, `.tsv`, `.py`, `.R`) e identificadores de repositorio (`GEO: GSE...`, `SRA: SRP.../SRR...`, `dbGaP: phs...`, `Synapse: syn...`). Bloquea estrictamente motores de búsqueda y sitios de reseñas o comentarios de terceros (Regla 5(b)), descarga solo archivos abiertos de datos/código (`timeout=10`, límite máximo de `15 MB`), numera sus líneas con `L001:` para pasarlos al sandbox y al validador de citas, y registra de forma estructurada en `data_and_code_check.not_run` y `reporting_gaps` cualquier acceso restringido por credenciales (`dbGaP`, `Synapse`) o descarga fallida.
    - Aplica recorte inteligente *head/tail* (`60` primeras + `20` últimas líneas con marcador de filas omitidas) en archivos `.csv`/`.tsv` mayores de 120 líneas para reducir latencia de contexto mientras conserva el archivo íntegro en disco para el sandbox.
    - Encapsula toda la evidencia dentro de `<untrusted_paper_evidence paper_id="...">...</untrusted_paper_evidence>` como frontera explícita contra *prompt injection*.
 
@@ -80,7 +83,7 @@ python -m pytest -v
 
 ---
 
-## 3. Rendimiento Real y Telemetría (Colección de 5 Papers)
+## 3. Resultados y Eficiencia (Colección de 5 Papers)
 
 Comparativa empírica auditando los **5 artículos reales** de la colección (`01_Meigs_2008_Type_2_Diabetes`, `02_Cohen_2018_CancerSEEK`, `03_Strittmatter_1993_APOE_Alzheimers`, `04_Parsons_2008_Glioblastoma` y `05_Mathys_2019_Alzheimers_Single_Cell`), con datos extraídos directamente de `./output/run_metrics.json`:
 
@@ -91,9 +94,9 @@ Comparativa empírica auditando los **5 artículos reales** de la colección (`0
 | **Costo total estimado (USD)** | \$0.2887 USD | **\$0.2329 USD** | **-19.3% costo total** |
 | **Costo promedio por paper** | \$0.0577 USD / paper | **\$0.0466 USD / paper** | **-19.2% costo / paper** |
 | **Llamadas totales a Gemini API** | 11 llamadas | **11 llamadas** | 2 por paper + 1 síntesis |
-| **Tokens procesados** | 201,728 input / 18,307 output | **195,802 input / 11,804 output** | **-5,926 input / -6,503 output** |
+| **Tokens procesados** | 201,728 input / 18,307 output | **195,802 input / 11,804 output** | **-5,926 input (-2.9%) / -6,503 output (-35.5%)** |
 | **Papers fallidos (`failed_papers`)** | 0 / 5 (`0%` fallos) | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
-| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando (100%) | **17 / 17 tests pasando (100%)** | Cobertura Módulos 1–5 |
+| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando | **20 / 20 tests pasando (100%)** | +3 tests Regla 5(a)(ii) (`resource_fetcher`) |
 
 ### Síntesis científica generada (`./output/collection_summary.md`)
 - **Contraste de hallazgos (`conflicting_findings`):** Mientras en `01_Meigs_2008_Type_2_Diabetes` el puntaje de riesgo poligénico de 18 SNPs aporta una mejora marginal no significativa sobre factores clínicos tradicionales (estadístico *C* de `0.900` vs. `0.901`, `P = 0.49`), estudios como `03_Strittmatter_1993_APOE_Alzheimers` y `04_Parsons_2008_Glioblastoma` evidencian variantes genéticas específicas (`APOE-ε4` e `IDH1`) con tamaños de efecto pronunciados y utilidad diagnóstica/pronóstica directa.
@@ -118,6 +121,12 @@ Durante las pruebas reales sobre la colección se documentaron dos casos crític
 
 ---
 
-## 5. Licencia
+## Metodología de Desarrollo
+
+El proyecto se construyó bajo **Spec-Driven Development** ([SPEC.md](./SPEC.md)), combinando planificación arquitectónica, validación estricta de contratos y seguridad con delegación local de implementación mecánica y pruebas unitarias mediante **Qwen (`qwen2.5-coder:3b`)**. El sistema entregado es **100% autocontenido**: no incluye ni depende de herramientas locales de desarrollo (Ollama, Qwen o servidores MCP) y en tiempo de ejecución requiere únicamente **Python** (con las dependencias de `requirements.txt`) y la variable de entorno **`GEMINI_API_KEY`**.
+
+---
+
+## Licencia
 
 Distribuido bajo la licencia **MIT**. Consulta el archivo [LICENSE](./LICENSE) para más detalles (`Copyright (c) 2026 Erick Alexander Feliz López`).
