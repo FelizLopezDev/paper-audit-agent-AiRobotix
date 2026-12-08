@@ -90,10 +90,10 @@ Comparativa empírica auditando los **5 artículos reales** de la colección (`0
 | **Tiempo promedio por paper** | 294.20 s / paper | **33.57 s / paper** | **-88.6% latencia / paper** |
 | **Costo total estimado (USD)** | \$0.2887 USD | **\$0.2329 USD** | **-19.3% costo total** |
 | **Costo promedio por paper** | \$0.0577 USD / paper | **\$0.0466 USD / paper** | **-19.2% costo / paper** |
-| **Llamadas totales a Gemini API** | — | **11 llamadas** | 2 por paper + 1 síntesis |
-| **Tokens procesados** | — | **195,802 input / 11,804 output** | Recorte CSV + `thinking_budget` por tier |
-| **Papers fallidos (`failed_papers`)** | — | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
-| **Suite de verificación (`pytest -v`)** | — | **17 / 17 tests pasando (100%)** | Cobertura Módulos 1–5 |
+| **Llamadas totales a Gemini API** | 11 llamadas | **11 llamadas** | 2 por paper + 1 síntesis |
+| **Tokens procesados** | 201,728 input / 18,307 output | **195,802 input / 11,804 output** | **-5,926 input / -6,503 output** |
+| **Papers fallidos (`failed_papers`)** | 0 / 5 (`0%` fallos) | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
+| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando (100%) | **17 / 17 tests pasando (100%)** | Cobertura Módulos 1–5 |
 
 ### Síntesis científica generada (`./output/collection_summary.md`)
 - **Contraste de hallazgos (`conflicting_findings`):** Mientras en `01_Meigs_2008_Type_2_Diabetes` el puntaje de riesgo poligénico de 18 SNPs aporta una mejora marginal no significativa sobre factores clínicos tradicionales (estadístico *C* de `0.900` vs. `0.901`, `P = 0.49`), estudios como `03_Strittmatter_1993_APOE_Alzheimers` y `04_Parsons_2008_Glioblastoma` evidencian variantes genéticas específicas (`APOE-ε4` e `IDH1`) con tamaños de efecto pronunciados y utilidad diagnóstica/pronóstica directa.
