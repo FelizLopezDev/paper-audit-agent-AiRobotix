@@ -78,6 +78,10 @@ def test_429_rate_limit_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     assert called_kwargs["model"] == "gemini-3.5-flash"
     assert called_kwargs["config"].response_mime_type == "application/json"
     assert called_kwargs["config"].response_schema is SampleSchema
+    # Deterministic, repeatable sampling on every GenerateContentConfig
+    for gen_call in mock_generate.call_args_list:
+        assert gen_call.kwargs["config"].temperature == 0.0
+        assert gen_call.kwargs["config"].seed == 42
 
 
 def test_telemetry_cost_calculation(monkeypatch: pytest.MonkeyPatch) -> None:

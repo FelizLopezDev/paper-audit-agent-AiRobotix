@@ -1,5 +1,6 @@
 """Gemini API client with 2x-consecutive-404 degradation, last-step 503/429 retries, and thread-safe telemetry."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import os
 import threading
@@ -13,16 +14,24 @@ from pydantic import BaseModel
 
 DEFAULT_CASCADE_MODELS: list[str] = [
     "gemini-3.5-flash",
+    "gemini-2.5-flash",
     "gemini-3.7-flash",
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
 ]
-FAST_MODEL = os.getenv("GEMINI_FAST_MODEL", DEFAULT_CASCADE_MODELS[0])
-REASONING_MODEL = os.getenv("GEMINI_REASONING_MODEL", DEFAULT_CASCADE_MODELS[0])
-FALLBACK_MODELS: list[str] = DEFAULT_CASCADE_MODELS[1:]
+_ENV_PRIMARY_MODEL = os.getenv("GEMINI_MODEL")
+FAST_MODEL = os.getenv("GEMINI_FAST_MODEL", _ENV_PRIMARY_MODEL or DEFAULT_CASCADE_MODELS[0])
+REASONING_MODEL = os.getenv("GEMINI_REASONING_MODEL", _ENV_PRIMARY_MODEL or DEFAULT_CASCADE_MODELS[0])
+FALLBACK_MODELS: list[str] = [m for m in DEFAULT_CASCADE_MODELS if m != FAST_MODEL]
 BACKOFF_DELAYS: tuple[int, ...] = (2, 4)
-LAST_STEP_BACKOFF_DELAYS: tuple[int, ...] = (4, 8)
+LAST_STEP_BACKOFF_DELAYS: tuple[int, ...] = (2,)
+HTTP_TIMEOUT_MS: int = 28000
 CONSECUTIVE_404_DEGRADE_THRESHOLD: int = 2
+
+# Deterministic, repeatable sampling applied to EVERY GenerateContentConfig
+# (Step 1 claim extraction + sandbox script generation, Step 3 final verdict, citation repair)
+DETERMINISTIC_TEMPERATURE: float = 0.0
+DETERMINISTIC_SEED: int = 42
 
 # Estimated pricing per 1,000,000 tokens (USD) for telemetry tracking
 _PRICING_PER_1M_USD: dict[str, tuple[float, float]] = {
@@ -150,11 +159,17 @@ def _build_generation_config(
     tier: Literal["fast", "reasoning"],
     include_thinking: bool = True,
 ) -> types.GenerateContentConfig:
-    """Build GenerateContentConfig, omitting thinking_config on -lite models or after 400 fallback."""
+    """Build a deterministic GenerateContentConfig (temperature=0.0, seed=42).
+
+    thinking_config is omitted on -lite models or after a 400 INVALID_ARGUMENT fallback;
+    temperature and seed are always preserved so every cascade step stays repeatable.
+    """
     config_kwargs: dict = {
         "system_instruction": system_instruction,
         "response_mime_type": "application/json",
         "response_schema": response_schema,
+        "temperature": DETERMINISTIC_TEMPERATURE,
+        "seed": DETERMINISTIC_SEED,
     }
     is_lite_model = model_name.lower().endswith("-lite")
     if include_thinking and not is_lite_model and hasattr(types, "ThinkingConfig"):
@@ -178,21 +193,29 @@ class GeminiAuditClient:
         if not api_key or not api_key.strip():
             raise EnvironmentError("Missing GEMINI_API_KEY environment variable")
 
-        self.FAST_MODEL = os.getenv("GEMINI_FAST_MODEL", DEFAULT_CASCADE_MODELS[0])
+        env_model = os.getenv("GEMINI_MODEL")
+        default_primary = (
+            env_model.strip()
+            if (env_model and env_model.strip())
+            else DEFAULT_CASCADE_MODELS[0]
+        )
+        self.FAST_MODEL = os.getenv("GEMINI_FAST_MODEL", default_primary)
         self.REASONING_MODEL = os.getenv(
-            "GEMINI_REASONING_MODEL", DEFAULT_CASCADE_MODELS[0]
+            "GEMINI_REASONING_MODEL", default_primary
         )
         self.FALLBACK_MODELS = list(DEFAULT_CASCADE_MODELS)
         self._lock = threading.Lock()
         self._degraded_models: set[str] = set()
         self._consecutive_404_counts: dict[str, int] = {}
+        self.fast_failover: bool = False
+        self.on_model_switch: Callable[[str, str, str], None] | None = None
         self.telemetry = TelemetryTracker()
 
         client_kwargs: dict = {"api_key": api_key.strip()}
         if hasattr(types, "HttpOptions") and hasattr(types, "HttpRetryOptions"):
             client_kwargs["http_options"] = types.HttpOptions(
                 retry_options=types.HttpRetryOptions(attempts=1),
-                timeout=180000,
+                timeout=HTTP_TIMEOUT_MS,
             )
         self.client = genai.Client(**client_kwargs)
 
@@ -236,11 +259,17 @@ class GeminiAuditClient:
         response = None
         last_exc: Exception | None = None
 
+        fast_mode = bool(getattr(self, "fast_failover", False))
+        switch_cb = getattr(self, "on_model_switch", None)
+
         for model_idx, model_name in enumerate(candidate_models):
             has_next_model = (model_idx + 1) < len(candidate_models)
-            step_delays = (
-                BACKOFF_DELAYS if has_next_model else LAST_STEP_BACKOFF_DELAYS
-            )
+            if fast_mode:
+                step_delays: tuple[int, ...] = () if has_next_model else (2,)
+            else:
+                step_delays = (
+                    BACKOFF_DELAYS if has_next_model else LAST_STEP_BACKOFF_DELAYS
+                )
             config = _build_generation_config(
                 model_name=model_name,
                 system_instruction=system_instruction,
@@ -292,6 +321,8 @@ class GeminiAuditClient:
                                 if degraded
                                 else f"streak {streak}/{CONSECUTIVE_404_DEGRADE_THRESHOLD}, kept active"
                             )
+                            if callable(switch_cb):
+                                switch_cb(model_name, next_model, "404")
                             print(
                                 f"  [Gemini] Model '{model_name}' returned 404 NOT_FOUND ({status_note}) "
                                 f"-> switching to '{next_model}'...",
@@ -303,12 +334,18 @@ class GeminiAuditClient:
                     # Non-404 response proves endpoint exists -> reset any prior 404 streak
                     self._reset_404_streak(model_name)
 
-                    # Transient 503 / 504 / DEADLINE_EXCEEDED: cascade if another model follows; on last model retry (4s, 8s)
+                    # Transient 503 / 504 / DEADLINE_EXCEEDED: cascade immediately if another model follows
                     if _is_transient_unavailable_or_timeout(exc):
+                        err_code = str(_extract_error_code(exc) or ("504" if "504" in str(exc) or "deadline" in str(exc).lower() or "timeout" in type(exc).__name__.lower() else "503"))
+                        if fast_mode and has_next_model:
+                            # Temporarily mark congested model degraded for this client session so later steps skip the 28s stall
+                            self._degraded_models.add(model_name)
                         if has_next_model:
                             next_model = candidate_models[model_idx + 1]
+                            if callable(switch_cb):
+                                switch_cb(model_name, next_model, err_code)
                             print(
-                                f"  [Gemini] Model '{model_name}' transient error (503/504); "
+                                f"  [Gemini] Model '{model_name}' transient error ({err_code}); "
                                 f"cascading to '{next_model}'...",
                                 flush=True,
                             )
@@ -316,7 +353,7 @@ class GeminiAuditClient:
                         if attempt < len(step_delays):
                             delay = step_delays[attempt]
                             print(
-                                f"  [Gemini] Last cascade model '{model_name}' returned 503/504; "
+                                f"  [Gemini] Last cascade model '{model_name}' returned {err_code}; "
                                 f"retrying ({attempt + 1}/{len(step_delays)}) after {delay}s...",
                                 flush=True,
                             )
@@ -325,8 +362,19 @@ class GeminiAuditClient:
                             continue
                         raise
 
-                    # Transient 429 rate-limit: retry with step_delays ((2s, 4s) or (4s, 8s) on last model), then cascade
+                    # Transient 429 rate-limit: in fast_failover jump immediately to next stable model; otherwise step_delays
                     if _is_rate_limit_error(exc):
+                        if fast_mode and has_next_model:
+                            self._degraded_models.add(model_name)
+                            next_model = candidate_models[model_idx + 1]
+                            if callable(switch_cb):
+                                switch_cb(model_name, next_model, "429")
+                            print(
+                                f"  [Gemini] Model '{model_name}' rate-limited (429); "
+                                f"cascading immediately to '{next_model}'...",
+                                flush=True,
+                            )
+                            break
                         if attempt < len(step_delays):
                             delay = step_delays[attempt]
                             print(
@@ -339,6 +387,8 @@ class GeminiAuditClient:
                             continue
                         if has_next_model:
                             next_model = candidate_models[model_idx + 1]
+                            if callable(switch_cb):
+                                switch_cb(model_name, next_model, "429")
                             print(
                                 f"  [Gemini] Model '{model_name}' rate-limited (429) after retries; "
                                 f"cascading to '{next_model}'...",

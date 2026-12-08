@@ -1,0 +1,2351 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SourceAudit — Motor Forense de Auditoría Científica en Vivo</title>
+  <style>
+    :root {
+      --bg-root: #0A0A0A;
+      --bg-panel: #141414;
+      --bg-elevated: #1A1A1A;
+      --border: #262626;
+      --border-strong: #383838;
+      --accent: #FF5500;
+      --accent-hover: #FF6B1F;
+      --text-primary: #F2F2F2;
+      --text-secondary: #A3A3A3;
+      --text-muted: #6E6E6E;
+      --cyan: #06B6D4;
+      --green: #22C55E;
+      --red: #EF4444;
+      --amber: #F59E0B;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Consolas', 'Cascadia Mono', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: var(--bg-root);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* TOP CONTROL BAR */
+    .topbar {
+      height: 54px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 205px;
+    }
+
+    .brand-mark {
+      width: 12px;
+      height: 12px;
+      background: var(--accent);
+      display: inline-block;
+      position: relative;
+    }
+
+    .brand-mark::after {
+      content: '';
+      position: absolute;
+      inset: 3px;
+      background: var(--bg-root);
+    }
+
+    .brand-title {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+    }
+
+    .brand-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-root);
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    .field-group {
+      display: flex;
+      align-items: center;
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      height: 34px;
+      padding: 0 8px;
+      gap: 6px;
+    }
+
+    .field-group:focus-within {
+      border-color: var(--accent);
+    }
+
+    .field-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+
+    .input-ctrl, .select-ctrl {
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      height: 100%;
+    }
+
+    .input-ctrl {
+      width: 165px;
+    }
+
+    .key-status-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      white-space: nowrap;
+      border: 1px solid currentColor;
+    }
+
+    .key-status-missing {
+      color: var(--amber);
+      background: rgba(245, 158, 11, 0.08);
+    }
+
+    .key-status-ready {
+      color: var(--green);
+      background: rgba(34, 197, 94, 0.08);
+    }
+
+    .select-ctrl {
+      min-width: 235px;
+      max-width: 300px;
+      cursor: pointer;
+    }
+
+    .select-ctrl option {
+      background: var(--bg-panel);
+      color: var(--text-primary);
+    }
+
+    .btn {
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: #222222;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0A0A0A;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0 16px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    /* MAIN SPLIT WORKSPACE (55% / 45%) */
+    .workspace {
+      display: grid;
+      grid-template-columns: 55% 45%;
+      height: calc(100vh - 54px);
+      width: 100%;
+    }
+
+    /* LEFT PANE: PDF + PROCEDURAL SPIDER CANVAS */
+    .left-pane {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--bg-root);
+      height: 100%;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .viewer-toolbar {
+      min-height: 40px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 12px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .page-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-icon {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+
+    .page-indicator {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      min-width: 106px;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .legend-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      display: inline-block;
+    }
+
+    .pdf-stage {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      padding: 16px;
+      background-image:
+        linear-gradient(to right, #111111 1px, transparent 1px),
+        linear-gradient(to bottom, #111111 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    .pdf-frame {
+      position: relative;
+      display: inline-block;
+      border: 1px solid var(--border);
+      background: #101010;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75);
+      line-height: 0;
+    }
+
+    #pdfImage {
+      display: block;
+      max-height: calc(100vh - 140px);
+      max-width: 100%;
+      width: auto;
+      height: auto;
+      user-select: none;
+    }
+
+    #spiderCanvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .empty-viewer {
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      text-align: center;
+      padding: 32px;
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+
+    /* CLICK INSPECTOR CARD OVERLAY */
+    .inspector-card {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      right: 16px;
+      max-width: 540px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--accent);
+      padding: 12px 14px;
+      z-index: 20;
+      display: none;
+    }
+
+    .inspector-card.visible {
+      display: block;
+    }
+
+    .inspector-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      gap: 8px;
+    }
+
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      text-transform: uppercase;
+      border: 1px solid currentColor;
+    }
+
+    .badge-verified { color: var(--green); background: rgba(34, 197, 94, 0.1); }
+    .badge-contradicted { color: var(--red); background: rgba(239, 68, 68, 0.1); }
+    .badge-unassessed { color: var(--amber); background: rgba(245, 158, 11, 0.1); }
+    .badge-scan { color: var(--cyan); background: rgba(6, 182, 212, 0.1); }
+
+    .inspector-quote {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 6px 8px;
+      margin: 6px 0;
+      max-height: 78px;
+      overflow-y: auto;
+      line-height: 1.45;
+    }
+
+    .inspector-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    /* RIGHT PANE: COUNTERS + FORENSIC TERMINAL + TABS */
+    .right-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .counters-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-root);
+      gap: 1px;
+    }
+
+    .counter-cell {
+      background: var(--bg-panel);
+      padding: 8px 6px;
+      text-align: center;
+      border-right: 1px solid var(--border);
+    }
+
+    .counter-cell:last-child {
+      border-right: none;
+    }
+
+    .counter-value {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.2;
+    }
+
+    .counter-label {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .tabs-bar {
+      height: 38px;
+      display: flex;
+      align-items: stretch;
+      background: var(--bg-root);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab-btn {
+      flex: 1;
+      background: transparent;
+      border: none;
+      border-right: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      position: relative;
+    }
+
+    .tab-btn:last-child {
+      border-right: none;
+    }
+
+    .tab-btn.active {
+      background: var(--bg-panel);
+      color: var(--accent);
+    }
+
+    .tab-btn.active::after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--accent);
+    }
+
+    .tab-panel {
+      display: none;
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+    }
+
+    .tab-panel.active {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* FORENSIC TERMINAL */
+    .terminal-stream {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    .log-line {
+      margin-bottom: 5px;
+      word-break: break-word;
+    }
+
+    .log-ts {
+      color: var(--text-muted);
+      margin-right: 6px;
+    }
+
+    .log-tag {
+      font-weight: 700;
+      margin-right: 6px;
+    }
+
+    .tag-INGEST { color: var(--cyan); }
+    .tag-FETCHER { color: #38BDF8; }
+    .tag-SANDBOX { color: #A855F7; }
+    .tag-AUDITOR { color: var(--accent); }
+    .tag-VALIDATOR { color: var(--green); }
+
+    .lvl-warn { color: var(--amber); }
+    .lvl-error { color: var(--red); }
+    .lvl-success { color: #D4F7E0; }
+
+    /* DOSSIER & CITATIONS VIEW */
+    .dossier-section {
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--accent);
+      letter-spacing: 0.05em;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .claim-card {
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+
+    .claim-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      gap: 8px;
+    }
+
+    .claim-id {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .claim-stmt {
+      font-size: 12.5px;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+      line-height: 1.45;
+    }
+
+    .claim-rationale {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      line-height: 1.4;
+    }
+
+    .citation-pill {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 6px 8px;
+      margin-top: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .citation-pill:hover {
+      border-color: var(--accent);
+      color: var(--text-primary);
+    }
+
+    .download-actions {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .code-preview {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 10px;
+      white-space: pre-wrap;
+      color: var(--text-secondary);
+      flex: 1;
+      overflow-y: auto;
+      line-height: 1.45;
+    }
+
+    /* UPLOAD MODAL */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-box {
+      width: 520px;
+      max-width: calc(100vw - 32px);
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      padding: 18px;
+    }
+
+    .modal-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      color: var(--accent);
+    }
+
+    .dropzone {
+      border: 1px dashed var(--border-strong);
+      background: var(--bg-root);
+      padding: 18px 14px;
+      text-align: center;
+      margin-bottom: 12px;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: #17120F;
+    }
+
+    .dropzone-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+
+    .dropzone-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .picker-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .staged-list {
+      max-height: 155px;
+      overflow-y: auto;
+      background: var(--bg-root);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+    }
+
+    .staged-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 3px 0;
+      border-bottom: 1px solid #181818;
+    }
+
+    .staged-row:last-child {
+      border-bottom: none;
+    }
+  </style>
+</head>
+<body>
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <span class="brand-title">SourceAudit</span>
+      <span class="brand-sub" id="engineStatusPill">IDLE</span>
+    </div>
+
+    <div class="controls-row">
+      <div class="field-group" id="apiKeyGroup" title="Requerida en sesión: se mantiene exclusivamente en memoria y se envía por X-Gemini-Api-Key (sin usar .env)">
+        <span class="field-label">GEMINI_API_KEY</span>
+        <input
+          type="password"
+          id="apiKeyInput"
+          class="input-ctrl"
+          placeholder="Ingresa tu clave API..."
+          autocomplete="off"
+        />
+        <span class="key-status-badge key-status-missing" id="apiKeyStatusBadge">Sin clave (requerida)</span>
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">Estudio</span>
+        <select id="paperSelect" class="select-ctrl">
+          <option value="">Cargando colección...</option>
+        </select>
+      </div>
+
+      <button class="btn" id="openUploadBtn" type="button">Subir PDF / Datos</button>
+      <button class="btn btn-primary" id="startAuditBtn" type="button">Iniciar Auditoría en Vivo</button>
+    </div>
+  </header>
+
+  <!-- SPLIT SCREEN 55% / 45% -->
+  <main class="workspace">
+    <!-- LEFT 55%: PDF + 60FPS PROCEDURAL WIREFRAME SPIDER -->
+    <section class="left-pane">
+      <div class="viewer-toolbar">
+        <div class="page-controls">
+          <button class="btn btn-icon" id="prevPageBtn" type="button" title="Página anterior (←)" disabled>← Anterior</button>
+          <span class="page-indicator" id="pageIndicator">Página 0 / 0</span>
+          <button class="btn btn-icon" id="nextPageBtn" type="button" title="Página siguiente (→)" disabled>Siguiente →</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:10px;color:var(--text-secondary);margin-left:4px;cursor:pointer;white-space:nowrap;" title="Sincronizar visor PDF con la página donde camina la araña">
+            <input type="checkbox" id="autoFollowToggle" checked />
+            Auto-página
+          </label>
+        </div>
+
+        <div class="legend-bar">
+          <span class="legend-item"><span class="dot" style="background:var(--cyan)"></span>Escaneo</span>
+          <span class="legend-item"><span class="dot" style="background:var(--green)"></span>Verified</span>
+          <span class="legend-item"><span class="dot" style="background:var(--red)"></span>Contradicted</span>
+          <span class="legend-item"><span class="dot" style="background:var(--amber)"></span>Cannot be assessed</span>
+        </div>
+      </div>
+
+      <div class="pdf-stage" id="pdfStage">
+        <div class="empty-viewer" id="emptyViewerMsg">
+          Selecciona un estudio de ./collection o sube un manuscrito PDF para activar el visor forense.
+        </div>
+        <div class="pdf-frame" id="pdfFrame" style="display:none;">
+          <img id="pdfImage" alt="Página del manuscrito PDF" />
+          <canvas id="spiderCanvas"></canvas>
+        </div>
+      </div>
+
+      <!-- CLICKABLE FINDING INSPECTOR -->
+      <div class="inspector-card" id="inspectorCard">
+        <div class="inspector-header">
+          <div>
+            <span class="badge badge-verified" id="inspBadge">Verified</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);margin-left:6px;" id="inspSource">paper.pdf · Pág 1</span>
+          </div>
+          <button class="btn btn-icon" id="closeInspectorBtn" type="button">✕</button>
+        </div>
+        <div class="inspector-meta" id="inspStatement" style="color:var(--text-primary);font-weight:600;"></div>
+        <div class="inspector-quote" id="inspQuote"></div>
+        <div class="inspector-meta" id="inspRationale"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT 45%: COUNTERS + TERMINAL + DOSSIER TABS -->
+    <section class="right-pane">
+      <div class="counters-grid">
+        <div class="counter-cell">
+          <div class="counter-value" id="cntTotal">0</div>
+          <div class="counter-label">Total</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-value" id="cntClaims">0</div>
+          <div class="counter-label">Afirmaciones</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-value" id="cntStats" style="color:var(--cyan);">0</div>
+          <div class="counter-label">Cifras/Datos</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-value" id="cntSandbox">—</div>
+          <div class="counter-label">Sandbox</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-value" id="cntVerified" style="color:var(--green);">0</div>
+          <div class="counter-label">Verificadas</div>
+        </div>
+        <div class="counter-cell">
+          <div class="counter-value" id="cntRestricted" style="color:var(--amber);">0</div>
+          <div class="counter-label">Restringidas</div>
+        </div>
+      </div>
+
+      <div class="tabs-bar">
+        <button class="tab-btn active" data-tab="tabTerminal" type="button">Terminal</button>
+        <button class="tab-btn" data-tab="tabDossier" type="button">Dossier y Citas</button>
+        <button class="tab-btn" data-tab="tabDownload" type="button">Descargar JSON/MD</button>
+      </div>
+
+      <div class="tab-panel active" id="tabTerminal">
+        <div class="terminal-stream" id="terminalStream">
+          <div class="log-line">
+            <span class="log-ts">[READY]</span>
+            <span class="log-tag tag-AUDITOR">[SOURCEAUDIT]</span>
+            <span>Consola forense inicializada. Selecciona un estudio y pulsa "Iniciar Auditoría en Vivo".</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tabDossier">
+        <div id="dossierContainer">
+          <div class="dossier-section" style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px;">
+            Los dictámenes en vivo y el dossier estructurado aparecerán aquí conforme avance la auditoría.
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tabDownload">
+        <div class="download-actions">
+          <button class="btn btn-primary" id="downloadJsonBtn" type="button" disabled>Descargar Dossier (.json)</button>
+          <button class="btn" id="downloadMdBtn" type="button" disabled>Descargar Reporte (.md)</button>
+        </div>
+        <div class="dossier-section" id="metricsSummaryBox" style="display:none;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);"></div>
+        <pre class="code-preview" id="markdownPreview">Ejecuta una auditoría para habilitar la exportación JSON y Markdown en UTF-8.</pre>
+      </div>
+    </section>
+  </main>
+
+  <!-- UPLOAD MODAL (MULTI-FILE / FOLDER webkitdirectory / .ZIP / EXCEL .xlsx-.xls) -->
+  <div class="modal-backdrop" id="uploadModal">
+    <div class="modal-box">
+      <div class="modal-title">Cargar Estudio (Archivos, Carpeta o .ZIP)</div>
+      <form id="uploadForm">
+        <div class="dropzone" id="uploadDropzone">
+          <div class="dropzone-title">Arrastra aquí archivos, una carpeta completa o un .zip</div>
+          <div class="dropzone-sub">
+            Preserva rutas relativas (data/, code/, supplements/) · Descomprime .zip · Convierte hojas Excel (.xlsx, .xls) a .csv<br />
+            Formatos: .pdf, .csv, .tsv, .txt, .py, .R, .md, .zip, .xlsx, .xls
+          </div>
+        </div>
+
+        <div class="picker-bar">
+          <button class="btn" type="button" id="pickFilesBtn">+ Archivos</button>
+          <button class="btn" type="button" id="pickFolderBtn">+ Carpeta Completa</button>
+          <button class="btn" type="button" id="pickZipBtn">+ Archivo .ZIP</button>
+          <button class="btn" type="button" id="clearStagedBtn" style="margin-left:auto;">Limpiar</button>
+        </div>
+
+        <input
+          type="file"
+          id="multiFilesInput"
+          accept=".pdf,.csv,.tsv,.txt,.py,.r,.R,.md,.zip,.xlsx,.xls"
+          multiple
+          hidden
+        />
+        <input
+          type="file"
+          id="folderDirInput"
+          webkitdirectory
+          directory
+          multiple
+          hidden
+        />
+        <input
+          type="file"
+          id="zipFileInput"
+          accept=".zip"
+          hidden
+        />
+
+        <div class="staged-list" id="stagedFilesList">
+          Ningún archivo en cola. Selecciona o arrastra un PDF, carpeta de estudio o archivo .zip.
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+          <button class="btn" type="button" id="cancelUploadBtn">Cancelar</button>
+          <button class="btn btn-primary" type="submit" id="submitUploadBtn" disabled>Cargar Estudio</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // APPLICATION STATE
+      const state = {
+        papers: [],
+        activeSessionId: null,
+        activePaperId: null,
+        currentPage: 1,
+        totalPages: 0,
+        loadedImageSession: null,
+        loadedImagePage: 0,
+        auditing: false,
+        boxesByPage: new Map(),   // pageNum -> Array<BoxItem>
+        threadsByPage: new Map(), // pageNum -> Array<{from, to, color}>
+        visitQueue: [],           // Chronological & verdict-prioritized spider traversal queue
+        activeTarget: null,
+        spiderPhase: 'IDLE',      // 'IDLE' | 'SWITCHING_PAGE' | 'WALKING' | 'DWELLING'
+        walkStartedAt: 0,
+        navToken: 0,
+        visitSeq: 0,
+        selectedBox: null,
+        liveVerdicts: [],
+        completedPayload: null,
+        counters: {
+          total: 0,
+          claims: 0,
+          stats: 0,
+          sandbox: '—',
+          verified: 0,
+          restricted: 0,
+        },
+      };
+
+      // DOM ELEMENTS
+      const el = {
+        statusPill: document.getElementById('engineStatusPill'),
+        apiKeyGroup: document.getElementById('apiKeyGroup'),
+        apiKeyInput: document.getElementById('apiKeyInput'),
+        apiKeyStatusBadge: document.getElementById('apiKeyStatusBadge'),
+        paperSelect: document.getElementById('paperSelect'),
+        openUploadBtn: document.getElementById('openUploadBtn'),
+        startAuditBtn: document.getElementById('startAuditBtn'),
+        prevPageBtn: document.getElementById('prevPageBtn'),
+        nextPageBtn: document.getElementById('nextPageBtn'),
+        pageIndicator: document.getElementById('pageIndicator'),
+        autoFollowToggle: document.getElementById('autoFollowToggle'),
+        emptyViewerMsg: document.getElementById('emptyViewerMsg'),
+        pdfFrame: document.getElementById('pdfFrame'),
+        pdfImage: document.getElementById('pdfImage'),
+        canvas: document.getElementById('spiderCanvas'),
+        inspectorCard: document.getElementById('inspectorCard'),
+        inspBadge: document.getElementById('inspBadge'),
+        inspSource: document.getElementById('inspSource'),
+        inspStatement: document.getElementById('inspStatement'),
+        inspQuote: document.getElementById('inspQuote'),
+        inspRationale: document.getElementById('inspRationale'),
+        closeInspectorBtn: document.getElementById('closeInspectorBtn'),
+        cntTotal: document.getElementById('cntTotal'),
+        cntClaims: document.getElementById('cntClaims'),
+        cntStats: document.getElementById('cntStats'),
+        cntSandbox: document.getElementById('cntSandbox'),
+        cntVerified: document.getElementById('cntVerified'),
+        cntRestricted: document.getElementById('cntRestricted'),
+        terminalStream: document.getElementById('terminalStream'),
+        dossierContainer: document.getElementById('dossierContainer'),
+        downloadJsonBtn: document.getElementById('downloadJsonBtn'),
+        downloadMdBtn: document.getElementById('downloadMdBtn'),
+        metricsSummaryBox: document.getElementById('metricsSummaryBox'),
+        markdownPreview: document.getElementById('markdownPreview'),
+        uploadModal: document.getElementById('uploadModal'),
+        uploadForm: document.getElementById('uploadForm'),
+        uploadDropzone: document.getElementById('uploadDropzone'),
+        pickFilesBtn: document.getElementById('pickFilesBtn'),
+        pickFolderBtn: document.getElementById('pickFolderBtn'),
+        pickZipBtn: document.getElementById('pickZipBtn'),
+        clearStagedBtn: document.getElementById('clearStagedBtn'),
+        multiFilesInput: document.getElementById('multiFilesInput'),
+        folderDirInput: document.getElementById('folderDirInput'),
+        zipFileInput: document.getElementById('zipFileInput'),
+        stagedFilesList: document.getElementById('stagedFilesList'),
+        submitUploadBtn: document.getElementById('submitUploadBtn'),
+        cancelUploadBtn: document.getElementById('cancelUploadBtn'),
+        pdfStage: document.getElementById('pdfStage'),
+      };
+
+      const ctx = el.canvas.getContext('2d');
+
+      function verdictColor(verdictOrKind) {
+        if (verdictOrKind === 'Verified') return '#22C55E';
+        if (verdictOrKind === 'Contradicted') return '#EF4444';
+        if (verdictOrKind === 'Cannot be assessed') return '#F59E0B';
+        return '#06B6D4'; // cyan scan
+      }
+
+      function badgeClass(verdictOrKind) {
+        if (verdictOrKind === 'Verified') return 'badge badge-verified';
+        if (verdictOrKind === 'Contradicted') return 'badge badge-contradicted';
+        if (verdictOrKind === 'Cannot be assessed') return 'badge badge-unassessed';
+        return 'badge badge-scan';
+      }
+
+      function updateCountersUI() {
+        el.cntTotal.textContent = String(state.counters.total);
+        el.cntClaims.textContent = String(state.counters.claims);
+        el.cntStats.textContent = String(state.counters.stats);
+        el.cntSandbox.textContent = String(state.counters.sandbox);
+        el.cntVerified.textContent = String(state.counters.verified);
+        el.cntRestricted.textContent = String(state.counters.restricted);
+      }
+
+      function appendLog(tag, message, level = 'info') {
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        const line = document.createElement('div');
+        line.className = 'log-line';
+
+        const tsSpan = document.createElement('span');
+        tsSpan.className = 'log-ts';
+        tsSpan.textContent = `[${ts}]`;
+
+        const tagSpan = document.createElement('span');
+        tagSpan.className = `log-tag tag-${tag}`;
+        tagSpan.textContent = `[${tag}]`;
+
+        const msgSpan = document.createElement('span');
+        if (level === 'warn') msgSpan.className = 'lvl-warn';
+        else if (level === 'error') msgSpan.className = 'lvl-error';
+        else if (level === 'success') msgSpan.className = 'lvl-success';
+        msgSpan.textContent = message;
+
+        line.append(tsSpan, tagSpan, msgSpan);
+        el.terminalStream.appendChild(line);
+        el.terminalStream.scrollTop = el.terminalStream.scrollHeight;
+      }
+
+      // TABS LOGIC
+      function activateTab(tabId) {
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.tab === tabId);
+        });
+        document.querySelectorAll('.tab-panel').forEach(panel => {
+          panel.classList.toggle('active', panel.id === tabId);
+        });
+      }
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+      });
+
+      // CANVAS RESIZE SYNC
+      function syncCanvasSize() {
+        const w = el.pdfImage.clientWidth;
+        const h = el.pdfImage.clientHeight;
+        if (!w || !h) return;
+        const dpr = window.devicePixelRatio || 1;
+        if (el.canvas.width !== Math.round(w * dpr) || el.canvas.height !== Math.round(h * dpr)) {
+          el.canvas.width = Math.round(w * dpr);
+          el.canvas.height = Math.round(h * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+      }
+
+      const resizeObs = new ResizeObserver(() => syncCanvasSize());
+      resizeObs.observe(el.pdfImage);
+      window.addEventListener('resize', syncCanvasSize);
+
+      // SET ACTIVE PDF PAGE (SYNCHRONIZED WITH SPIDER & MANUAL CONTROLS)
+      let pageSwitchPromise = Promise.resolve();
+      function updatePaginationControls() {
+        if (!state.activeSessionId || state.totalPages < 1) {
+          el.pageIndicator.textContent = 'Página 0 / 0';
+          el.prevPageBtn.disabled = true;
+          el.nextPageBtn.disabled = true;
+          return;
+        }
+        el.pageIndicator.textContent = `Página ${state.currentPage} / ${state.totalPages}`;
+        el.prevPageBtn.disabled = state.currentPage <= 1;
+        el.nextPageBtn.disabled = state.currentPage >= state.totalPages;
+      }
+
+      function setActivePage(pageNum) {
+        if (!state.activeSessionId || state.totalPages < 1) {
+          updatePaginationControls();
+          return Promise.resolve();
+        }
+        const targetPage = Math.max(1, Math.min(state.totalPages, Number(pageNum) || 1));
+        state.currentPage = targetPage;
+        updatePaginationControls();
+
+        if (
+          state.loadedImageSession === state.activeSessionId &&
+          state.loadedImagePage === targetPage &&
+          el.pdfFrame.style.display !== 'none'
+        ) {
+          syncCanvasSize();
+          return Promise.resolve();
+        }
+
+        const sessionAtCall = state.activeSessionId;
+        const url = `/api/page/${encodeURIComponent(sessionAtCall)}/${targetPage}`;
+        pageSwitchPromise = new Promise(resolve => {
+          el.pdfImage.onload = () => {
+            state.loadedImageSession = sessionAtCall;
+            state.loadedImagePage = targetPage;
+            el.emptyViewerMsg.style.display = 'none';
+            el.pdfFrame.style.display = 'inline-block';
+            syncCanvasSize();
+            resolve();
+          };
+          el.pdfImage.onerror = () => resolve();
+          el.pdfImage.src = url;
+        });
+        return pageSwitchPromise;
+      }
+
+      const loadPdfPage = setActivePage;
+
+      function flushQueuedBoxesForManualBrowse() {
+        state.visitQueue.forEach(node => {
+          if (!node.synthetic) {
+            registerBoxOnPage(node);
+          }
+        });
+      }
+
+      function navigateManualPage(delta) {
+        if (!state.activeSessionId || state.totalPages < 1) return;
+        const nextPage = state.currentPage + delta;
+        if (nextPage < 1 || nextPage > state.totalPages) return;
+        if (state.auditing && el.autoFollowToggle.checked) {
+          el.autoFollowToggle.checked = false;
+          flushQueuedBoxesForManualBrowse();
+        }
+        state.navToken += 1;
+        if (state.spiderPhase === 'SWITCHING_PAGE') {
+          state.spiderPhase = 'WALKING';
+          state.walkStartedAt = performance.now();
+        }
+        setActivePage(nextPage);
+      }
+
+      el.prevPageBtn.addEventListener('click', () => navigateManualPage(-1));
+      el.nextPageBtn.addEventListener('click', () => navigateManualPage(1));
+
+      el.autoFollowToggle.addEventListener('change', () => {
+        if (el.autoFollowToggle.checked && state.activeTarget && state.activeTarget.page !== state.currentPage) {
+          setActivePage(state.activeTarget.page);
+        } else if (!el.autoFollowToggle.checked) {
+          flushQueuedBoxesForManualBrowse();
+        }
+      });
+
+      window.addEventListener('keydown', e => {
+        const tag = (document.activeElement && document.activeElement.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (el.uploadModal.classList.contains('open')) return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          navigateManualPage(-1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          navigateManualPage(1);
+        }
+      });
+
+      // FETCH PAPERS LIST
+      async function loadPapersList(selectSessionId = null) {
+        try {
+          const resp = await fetch('/api/papers');
+          const data = await resp.json();
+          state.papers = data.papers || [];
+          el.paperSelect.innerHTML = '';
+
+          if (state.papers.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = 'Sin estudios en ./collection (sube un PDF)';
+            el.paperSelect.appendChild(opt);
+            return;
+          }
+
+          state.papers.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p.session_id;
+            const prefix = p.is_uploaded ? '[UPLOAD] ' : '';
+            opt.textContent = `${prefix}${p.paper_id} (${p.total_pages} págs)`;
+            el.paperSelect.appendChild(opt);
+          });
+
+          const chosen = selectSessionId || state.papers[0].session_id;
+          el.paperSelect.value = chosen;
+          selectActivePaper(chosen);
+        } catch (err) {
+          appendLog('INGEST', `Error cargando lista de estudios: ${err}`, 'error');
+        }
+      }
+
+      function resetAuditOverlays() {
+        state.boxesByPage.clear();
+        state.threadsByPage.clear();
+        state.visitQueue = [];
+        state.activeTarget = null;
+        state.spiderPhase = 'IDLE';
+        state.walkStartedAt = 0;
+        state.navToken += 1;
+        state.visitSeq = 0;
+        state.selectedBox = null;
+        state.liveVerdicts = [];
+        state.completedPayload = null;
+        spider.dwellUntil = 0;
+        spider.laserPulse = 0;
+        spider.color = '#FF5500';
+        el.inspectorCard.classList.remove('visible');
+        el.downloadJsonBtn.disabled = true;
+        el.downloadMdBtn.disabled = true;
+        el.metricsSummaryBox.style.display = 'none';
+      }
+
+      function selectActivePaper(sessionId) {
+        const found = state.papers.find(p => p.session_id === sessionId);
+        if (!found) return;
+        state.activeSessionId = found.session_id;
+        state.activePaperId = found.paper_id;
+        state.totalPages = found.total_pages;
+        state.loadedImageSession = null;
+        state.loadedImagePage = 0;
+        resetAuditOverlays();
+        setActivePage(1);
+      }
+
+      el.paperSelect.addEventListener('change', e => {
+        selectActivePaper(e.target.value);
+      });
+
+      // UPLOAD MODAL + DRAG-AND-DROP + WEBKITDIRECTORY + .ZIP + EXCEL HANDLERS
+      const ACCEPTED_UPLOAD_EXTS = new Set([
+        '.pdf', '.csv', '.tsv', '.txt', '.py', '.r', '.md', '.zip', '.xlsx', '.xls',
+      ]);
+      // Array<{ file: File, relPath: string }>
+      let stagedUploads = [];
+
+      function getExtension(name) {
+        const idx = name.lastIndexOf('.');
+        return idx >= 0 ? name.slice(idx).toLowerCase() : '';
+      }
+
+      function classifyUploadTag(relPath) {
+        const ext = getExtension(relPath);
+        if (ext === '.pdf') return { label: 'PDF', color: 'var(--accent)' };
+        if (ext === '.zip') return { label: 'ZIP', color: 'var(--cyan)' };
+        if (ext === '.xlsx' || ext === '.xls') return { label: 'EXCEL→CSV', color: 'var(--green)' };
+        return { label: 'DATA/CODE', color: 'var(--text-secondary)' };
+      }
+
+      function renderStagedUploads() {
+        el.stagedFilesList.innerHTML = '';
+        if (stagedUploads.length === 0) {
+          el.stagedFilesList.textContent =
+            'Ningún archivo en cola. Selecciona o arrastra un PDF, carpeta de estudio o archivo .zip.';
+          el.submitUploadBtn.disabled = true;
+          return;
+        }
+        el.submitUploadBtn.disabled = false;
+        stagedUploads.forEach(item => {
+          const row = document.createElement('div');
+          row.className = 'staged-row';
+          const pathSpan = document.createElement('span');
+          pathSpan.textContent = item.relPath;
+          pathSpan.style.wordBreak = 'break-all';
+
+          const tagInfo = classifyUploadTag(item.relPath);
+          const tagSpan = document.createElement('span');
+          tagSpan.textContent = `[${tagInfo.label}]`;
+          tagSpan.style.color = tagInfo.color;
+          tagSpan.style.fontWeight = '700';
+          tagSpan.style.whiteSpace = 'nowrap';
+
+          row.append(pathSpan, tagSpan);
+          el.stagedFilesList.appendChild(row);
+        });
+      }
+
+      function stageFileList(filesWithPaths) {
+        for (const { file, relPath } of filesWithPaths) {
+          const cleanRel = (relPath || file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
+          if (!cleanRel) continue;
+          const parts = cleanRel.split('/').filter(Boolean);
+          if (parts.some(p => p.startsWith('.') || p === '__MACOSX' || p === '__pycache__')) continue;
+          const ext = getExtension(cleanRel);
+          if (!ACCEPTED_UPLOAD_EXTS.has(ext)) continue;
+
+          const existingIdx = stagedUploads.findIndex(x => x.relPath === cleanRel);
+          if (existingIdx >= 0) {
+            stagedUploads[existingIdx] = { file, relPath: cleanRel };
+          } else {
+            stagedUploads.push({ file, relPath: cleanRel });
+          }
+        }
+        renderStagedUploads();
+      }
+
+      function readDirectoryEntryRecursive(dirEntry, prefix = '') {
+        return new Promise(resolve => {
+          const reader = dirEntry.createReader();
+          const allEntries = [];
+          function readBatch() {
+            reader.readEntries(async entries => {
+              if (!entries.length) {
+                const collected = [];
+                for (const child of allEntries) {
+                  const childItems = await readWebkitEntry(child, `${prefix}${dirEntry.name}/`);
+                  collected.push(...childItems);
+                }
+                resolve(collected);
+                return;
+              }
+              allEntries.push(...entries);
+              readBatch();
+            }, () => resolve([]));
+          }
+          readBatch();
+        });
+      }
+
+      function readWebkitEntry(entry, prefix = '') {
+        if (!entry) return Promise.resolve([]);
+        if (entry.isFile) {
+          return new Promise(resolve => {
+            entry.file(
+              file => resolve([{ file, relPath: `${prefix}${file.name}` }]),
+              () => resolve([])
+            );
+          });
+        }
+        if (entry.isDirectory) {
+          return readDirectoryEntryRecursive(entry, prefix);
+        }
+        return Promise.resolve([]);
+      }
+
+      async function extractDroppedItems(dataTransfer) {
+        const items = Array.from(dataTransfer.items || []);
+        const entries = items
+          .map(it => (typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null))
+          .filter(Boolean);
+
+        if (entries.length > 0) {
+          const nested = [];
+          for (const entry of entries) {
+            const files = await readWebkitEntry(entry, '');
+            nested.push(...files);
+          }
+          return nested;
+        }
+        return Array.from(dataTransfer.files || []).map(file => ({
+          file,
+          relPath: file.webkitRelativePath || file.name,
+        }));
+      }
+
+      el.openUploadBtn.addEventListener('click', () => el.uploadModal.classList.add('open'));
+      el.cancelUploadBtn.addEventListener('click', () => el.uploadModal.classList.remove('open'));
+      el.pickFilesBtn.addEventListener('click', () => el.multiFilesInput.click());
+      el.pickFolderBtn.addEventListener('click', () => el.folderDirInput.click());
+      el.pickZipBtn.addEventListener('click', () => el.zipFileInput.click());
+
+      el.clearStagedBtn.addEventListener('click', () => {
+        stagedUploads = [];
+        el.multiFilesInput.value = '';
+        el.folderDirInput.value = '';
+        el.zipFileInput.value = '';
+        renderStagedUploads();
+      });
+
+      [el.multiFilesInput, el.folderDirInput, el.zipFileInput].forEach(inp => {
+        inp.addEventListener('change', () => {
+          const added = Array.from(inp.files || []).map(file => ({
+            file,
+            relPath: file.webkitRelativePath || file.name,
+          }));
+          stageFileList(added);
+          inp.value = '';
+        });
+      });
+
+      [el.uploadDropzone, el.pdfStage].forEach(zone => {
+        zone.addEventListener('dragover', e => {
+          e.preventDefault();
+          el.uploadDropzone.classList.add('dragover');
+        });
+        zone.addEventListener('dragleave', () => {
+          el.uploadDropzone.classList.remove('dragover');
+        });
+        zone.addEventListener('drop', async e => {
+          e.preventDefault();
+          el.uploadDropzone.classList.remove('dragover');
+          el.uploadModal.classList.add('open');
+          const dropped = await extractDroppedItems(e.dataTransfer);
+          stageFileList(dropped);
+        });
+      });
+
+      el.uploadForm.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!stagedUploads.length) return;
+
+        const formData = new FormData();
+        const relPaths = [];
+        for (const item of stagedUploads) {
+          formData.append('files', item.file, item.file.name);
+          relPaths.push(item.relPath);
+        }
+        formData.append('relative_paths', JSON.stringify(relPaths));
+
+        try {
+          el.statusPill.textContent = 'UPLOADING';
+          el.submitUploadBtn.disabled = true;
+          const resp = await fetch('/api/upload', { method: 'POST', body: formData });
+          const payload = await resp.json();
+          if (!resp.ok) {
+            throw new Error(payload.detail || 'Error al subir archivos');
+          }
+          el.uploadModal.classList.remove('open');
+          stagedUploads = [];
+          renderStagedUploads();
+
+          const excelNote =
+            payload.converted_excel_csvs && payload.converted_excel_csvs.length
+              ? ` | Excel->CSV: ${payload.converted_excel_csvs.join(', ')}`
+              : '';
+          appendLog(
+            'INGEST',
+            `Cargado estudio '${payload.paper_id}' (${payload.total_pages} páginas, ${payload.files.length} artefactos${excelNote}).`,
+            'success'
+          );
+          await loadPapersList(payload.session_id);
+          el.statusPill.textContent = 'IDLE';
+        } catch (err) {
+          el.statusPill.textContent = 'ERROR';
+          el.submitUploadBtn.disabled = false;
+          appendLog('INGEST', String(err.message || err), 'error');
+        }
+      });
+
+      // =========================================================================
+      // PROCEDURAL 60FPS 8-LEGGED WIREFRAME SPIDER (INVERSE KINEMATICS + GAIT)
+      // =========================================================================
+      const spider = {
+        x: 0.5,        // normalized [0..1]
+        y: 0.18,       // normalized [0..1]
+        angle: Math.PI / 2,
+        dwellUntil: 0,
+        laserPulse: 0,
+        color: '#FF5500',
+        legs: [],
+        initialized: false,
+      };
+
+      // 8 legs: 4 left (-1), 4 right (+1)
+      const LEG_CONFIGS = [
+        { side: -1, baseAngle: -0.45, reach: 34, group: 0 },
+        { side: -1, baseAngle: -0.95, reach: 38, group: 1 },
+        { side: -1, baseAngle: -1.65, reach: 38, group: 0 },
+        { side: -1, baseAngle: -2.25, reach: 35, group: 1 },
+        { side:  1, baseAngle:  0.45, reach: 34, group: 1 },
+        { side:  1, baseAngle:  0.95, reach: 38, group: 0 },
+        { side:  1, baseAngle:  1.65, reach: 38, group: 1 },
+        { side:  1, baseAngle:  2.25, reach: 35, group: 0 },
+      ];
+
+      function initSpiderLegs(px, py) {
+        spider.legs = LEG_CONFIGS.map(cfg => {
+          const worldAngle = spider.angle + cfg.baseAngle;
+          const fx = px + Math.cos(worldAngle) * cfg.reach;
+          const fy = py + Math.sin(worldAngle) * cfg.reach;
+          return {
+            ...cfg,
+            footX: fx,
+            footY: fy,
+            startX: fx,
+            startY: fy,
+            targetX: fx,
+            targetY: fy,
+            stepProgress: 1.0,
+          };
+        });
+        spider.initialized = true;
+      }
+
+      function registerBoxOnPage(box) {
+        if (!box || box.synthetic) return;
+        const list = state.boxesByPage.get(box.page) || [];
+        const existingIdx = list.findIndex(
+          b =>
+            Math.abs(b.x0 - box.x0) < 0.008 &&
+            Math.abs(b.y0 - box.y0) < 0.008 &&
+            (b.verdict === box.verdict || (!b.isVerdict && box.isVerdict) || (b.isVerdict && !box.isVerdict))
+        );
+        if (existingIdx >= 0) {
+          // Do not downgrade an existing verdict box back to a cyan scan box
+          if (list[existingIdx].isVerdict && !box.isVerdict) {
+            return;
+          }
+          list[existingIdx] = box;
+        } else {
+          list.push(box);
+        }
+        state.boxesByPage.set(box.page, list);
+
+        // Weave cross-citation threads on the same page
+        if (box.claimId != null) {
+          const peers = list.filter(b => b !== box && (b.claimId === box.claimId || b.isVerdict));
+          if (peers.length > 0) {
+            const prev = peers[peers.length - 1];
+            const threads = state.threadsByPage.get(box.page) || [];
+            threads.push({
+              x0: (prev.x0 + prev.x1) / 2,
+              y0: (prev.y0 + prev.y1) / 2,
+              x1: (box.x0 + box.x1) / 2,
+              y1: (box.y0 + box.y1) / 2,
+              color: box.color,
+            });
+            state.threadsByPage.set(box.page, threads.slice(-24));
+          }
+        }
+      }
+
+      function sortVisitQueue() {
+        state.visitQueue.sort((a, b) => {
+          const tierA = a.manualJump ? 0 : (a.isVerdict ? 1 : 2);
+          const tierB = b.manualJump ? 0 : (b.isVerdict ? 1 : 2);
+          if (tierA !== tierB) return tierA - tierB;
+          if (a.page !== b.page) return a.page - b.page;
+          const yDiff = (a.y0 || 0) - (b.y0 || 0);
+          if (Math.abs(yDiff) > 0.005) return yDiff;
+          return (a._seq || 0) - (b._seq || 0);
+        });
+      }
+
+      function enqueueVisitNode(box) {
+        const node = {
+          ...box,
+          _seq: ++state.visitSeq,
+        };
+        if (!el.autoFollowToggle.checked && !node.synthetic) {
+          registerBoxOnPage(node);
+        }
+        state.visitQueue.push(node);
+        sortVisitQueue();
+
+        // If a high-priority verdict arrives while dwelling on a background scan node, transition promptly
+        if (
+          (node.isVerdict || node.manualJump) &&
+          state.activeTarget &&
+          !state.activeTarget.isVerdict &&
+          state.spiderPhase === 'DWELLING'
+        ) {
+          spider.dwellUntil = Math.min(spider.dwellUntil, performance.now() + 90);
+        }
+      }
+
+      function advanceSpiderTarget(now) {
+        if (state.spiderPhase === 'SWITCHING_PAGE' || state.spiderPhase === 'WALKING') {
+          return;
+        }
+        if (state.spiderPhase === 'DWELLING' && now < spider.dwellUntil) {
+          return;
+        }
+
+        if (state.visitQueue.length === 0) {
+          state.activeTarget = null;
+          state.spiderPhase = 'IDLE';
+          return;
+        }
+
+        const targetNode = state.visitQueue.shift();
+        state.activeTarget = targetNode;
+        spider.color = targetNode.color || '#FF5500';
+
+        const shouldSyncPage = el.autoFollowToggle.checked || targetNode.manualJump;
+        if (shouldSyncPage && targetNode.page !== state.currentPage) {
+          state.spiderPhase = 'SWITCHING_PAGE';
+          const token = ++state.navToken;
+          setActivePage(targetNode.page).then(() => {
+            if (state.navToken !== token || state.activeTarget !== targetNode) {
+              return;
+            }
+            state.spiderPhase = 'WALKING';
+            state.walkStartedAt = performance.now();
+          });
+        } else if (!shouldSyncPage && targetNode.page !== state.currentPage) {
+          // Manual pagination active on another page: record box without hijacking currentPage
+          registerBoxOnPage(targetNode);
+          state.spiderPhase = 'DWELLING';
+          spider.dwellUntil = now + 180;
+        } else {
+          state.spiderPhase = 'WALKING';
+          state.walkStartedAt = now;
+        }
+      }
+
+      function updateSpiderPhysics(dt, now, width, height) {
+        if (!width || !height) return;
+        const curPx = spider.x * width;
+        const curPy = spider.y * height;
+        if (!spider.initialized) {
+          initSpiderLegs(curPx, curPy);
+        }
+
+        advanceSpiderTarget(now);
+
+        let targetNx = spider.x;
+        let targetNy = spider.y;
+        const onActiveTargetPage =
+          state.activeTarget &&
+          state.activeTarget.page === state.currentPage &&
+          state.spiderPhase !== 'SWITCHING_PAGE';
+
+        if (onActiveTargetPage) {
+          targetNx = (state.activeTarget.x0 + state.activeTarget.x1) / 2;
+          targetNy = Math.max(0.04, state.activeTarget.y0 - 0.015);
+        } else if (state.auditing && state.spiderPhase === 'IDLE') {
+          // Subtle forensic patrol motion on current page while awaiting Gemini / Sandbox
+          targetNx = 0.5 + Math.cos(now * 0.0011) * 0.16;
+          targetNy = 0.32 + Math.sin(now * 0.0017) * 0.12;
+        }
+
+        const dx = (targetNx - spider.x) * width;
+        const dy = (targetNy - spider.y) * height;
+        const dist = Math.hypot(dx, dy);
+
+        if (state.spiderPhase === 'WALKING' && onActiveTargetPage) {
+          const walkElapsed = now - state.walkStartedAt;
+          const maxWalkMs = state.activeTarget.isVerdict ? 260 : 230;
+          if (dist > 4.0 && walkElapsed < maxWalkMs) {
+            const desiredAngle = Math.atan2(dy, dx);
+            let diff = desiredAngle - spider.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            spider.angle += diff * Math.min(1, dt * 15);
+
+            // Dynamic pace so cross-page walks finish cleanly within ~180-250ms
+            const remainingSec = Math.max(0.045, (maxWalkMs - walkElapsed) / 1000);
+            const speedPx = Math.max(state.activeTarget.isVerdict ? 760 : 680, dist / remainingSec);
+            const step = Math.min(dist, speedPx * dt);
+            spider.x += (Math.cos(desiredAngle) * step) / width;
+            spider.y += (Math.sin(desiredAngle) * step) / height;
+          } else {
+            spider.x = targetNx;
+            spider.y = targetNy;
+            registerBoxOnPage(state.activeTarget);
+            state.activeTarget.revealed = true;
+            spider.laserPulse = 1.0;
+            state.spiderPhase = 'DWELLING';
+            // Total cadence ~380-480 ms per node (walk + dwell)
+            const minNodeCadence = state.activeTarget.isVerdict ? 470 : 385;
+            const minLaserDwell = state.activeTarget.isVerdict ? 250 : 185;
+            spider.dwellUntil = Math.max(now + minLaserDwell, state.walkStartedAt + minNodeCadence);
+          }
+        } else if (dist > 3.0 && state.spiderPhase === 'IDLE' && state.auditing) {
+          const desiredAngle = Math.atan2(dy, dx);
+          let diff = desiredAngle - spider.angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          spider.angle += diff * Math.min(1, dt * 10);
+
+          const step = Math.min(dist, 240 * dt);
+          spider.x += (Math.cos(desiredAngle) * step) / width;
+          spider.y += (Math.sin(desiredAngle) * step) / height;
+        }
+
+        spider.laserPulse = Math.max(0, spider.laserPulse - dt * 2.6);
+
+        // Update 8 IK legs with alternating tetrapod stepping rule
+        const bodyPx = spider.x * width;
+        const bodyPy = spider.y * height;
+        const groupStepping = [false, false];
+        spider.legs.forEach(leg => {
+          if (leg.stepProgress < 1.0) groupStepping[leg.group] = true;
+        });
+
+        spider.legs.forEach(leg => {
+          const worldAngle = spider.angle + leg.baseAngle;
+          const idealX = bodyPx + Math.cos(worldAngle) * leg.reach + Math.cos(spider.angle) * 7;
+          const idealY = bodyPy + Math.sin(worldAngle) * leg.reach + Math.sin(spider.angle) * 7;
+
+          if (leg.stepProgress < 1.0) {
+            leg.stepProgress = Math.min(1.0, leg.stepProgress + dt * 13.5);
+            const t = leg.stepProgress;
+            const smooth = t * t * (3 - 2 * t);
+            const lift = Math.sin(t * Math.PI) * 7;
+            leg.footX = leg.startX + (leg.targetX - leg.startX) * smooth;
+            leg.footY = leg.startY + (leg.targetY - leg.startY) * smooth - lift;
+          } else {
+            const footDrift = Math.hypot(idealX - leg.footX, idealY - leg.footY);
+            const otherGroup = 1 - leg.group;
+            if (footDrift > 18 && !groupStepping[otherGroup]) {
+              leg.startX = leg.footX;
+              leg.startY = leg.footY;
+              leg.targetX = idealX;
+              leg.targetY = idealY;
+              leg.stepProgress = 0.0;
+              groupStepping[leg.group] = true;
+            }
+          }
+        });
+      }
+
+      function drawScene(now) {
+        const w = el.pdfImage.clientWidth;
+        const h = el.pdfImage.clientHeight;
+        if (!w || !h) return;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // 1. Draw cross-citation silk threads on current page
+        const threads = state.threadsByPage.get(state.currentPage) || [];
+        threads.forEach(th => {
+          ctx.save();
+          ctx.beginPath();
+          const sx = th.x0 * w, sy = th.y0 * h;
+          const ex = th.x1 * w, ey = th.y1 * h;
+          const mx = (sx + ex) / 2;
+          const my = (sy + ey) / 2 - 16;
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(mx, my, ex, ey);
+          ctx.strokeStyle = th.color;
+          ctx.globalAlpha = 0.42;
+          ctx.lineWidth = 1.15;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // 2. Draw glowing finding & citation boxes on current page
+        const boxes = state.boxesByPage.get(state.currentPage) || [];
+        boxes.forEach(b => {
+          const bx = b.x0 * w;
+          const by = b.y0 * h;
+          const bw = Math.max(14, (b.x1 - b.x0) * w);
+          const bh = Math.max(10, (b.y1 - b.y0) * h);
+          const isSelected = state.selectedBox === b;
+
+          ctx.save();
+          ctx.fillStyle = b.color;
+          ctx.globalAlpha = isSelected ? 0.24 : (b.isVerdict ? 0.15 : 0.09);
+          ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+
+          ctx.strokeStyle = b.color;
+          ctx.globalAlpha = isSelected ? 1.0 : 0.85;
+          ctx.lineWidth = isSelected ? 2.0 : (b.isVerdict ? 1.5 : 1.0);
+          ctx.shadowColor = b.color;
+          ctx.shadowBlur = isSelected ? 10 : 5;
+          ctx.strokeRect(bx - 2, by - 2, bw + 4, bh + 4);
+
+          // Corner forensic brackets
+          if (b.isVerdict && b.claimId != null) {
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#0A0A0A';
+            ctx.fillRect(bx - 2, Math.max(0, by - 14), 32, 12);
+            ctx.strokeRect(bx - 2, Math.max(0, by - 14), 32, 12);
+            ctx.fillStyle = b.color;
+            ctx.font = 'bold 9px JetBrains Mono, Consolas, monospace';
+            ctx.fillText(`C#${b.claimId}`, bx + 2, Math.max(9, by - 5));
+          }
+          ctx.restore();
+        });
+
+        // 3. Draw laser scan triangulation beam when spider arrives at target
+        const bodyX = spider.x * w;
+        const bodyY = spider.y * h;
+        if (spider.laserPulse > 0.02 && state.activeTarget && state.activeTarget.page === state.currentPage) {
+          const tb = state.activeTarget;
+          const tx0 = tb.x0 * w, ty0 = tb.y0 * h, tx1 = tb.x1 * w, ty1 = tb.y1 * h;
+          ctx.save();
+          ctx.strokeStyle = tb.color;
+          ctx.globalAlpha = spider.laserPulse * 0.65;
+          ctx.lineWidth = 1.0;
+          [[tx0, ty0], [tx1, ty0], [tx1, ty1], [tx0, ty1]].forEach(([cx, cy]) => {
+            ctx.beginPath();
+            ctx.moveTo(bodyX, bodyY);
+            ctx.lineTo(cx, cy);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        // 4. Draw 8-legged procedural wireframe spider
+        ctx.save();
+        spider.legs.forEach(leg => {
+          const coxaAngle = spider.angle + leg.baseAngle * 0.55;
+          const coxaX = bodyX + Math.cos(coxaAngle) * 6;
+          const coxaY = bodyY + Math.sin(coxaAngle) * 6;
+
+          const midX = (coxaX + leg.footX) / 2;
+          const midY = (coxaY + leg.footY) / 2;
+          const perpAngle = Math.atan2(leg.footY - coxaY, leg.footX - coxaX) + (leg.side * -0.68);
+          const kneeX = midX + Math.cos(perpAngle) * 11;
+          const kneeY = midY + Math.sin(perpAngle) * 11 - 4;
+
+          ctx.beginPath();
+          ctx.moveTo(coxaX, coxaY);
+          ctx.lineTo(kneeX, kneeY);
+          ctx.lineTo(leg.footX, leg.footY);
+          ctx.strokeStyle = '#E5E5E5';
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+
+          // Knee joint & tarsus contact node
+          ctx.fillStyle = spider.color;
+          ctx.fillRect(kneeX - 1.5, kneeY - 1.5, 3, 3);
+          ctx.fillStyle = '#06B6D4';
+          ctx.fillRect(leg.footX - 1, leg.footY - 1, 2, 2);
+        });
+
+        // Wireframe cephalothorax + abdomen rotated to heading
+        ctx.translate(bodyX, bodyY);
+        ctx.rotate(spider.angle);
+
+        // Abdomen (rear wireframe hexagon)
+        ctx.beginPath();
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(-12, -7);
+        ctx.lineTo(-21, -5);
+        ctx.lineTo(-24, 0);
+        ctx.lineTo(-21, 5);
+        ctx.lineTo(-12, 7);
+        ctx.closePath();
+        ctx.fillStyle = '#0A0A0A';
+        ctx.fill();
+        ctx.strokeStyle = spider.color;
+        ctx.lineWidth = 1.35;
+        ctx.stroke();
+
+        // Internal wireframe cross-ribs
+        ctx.beginPath();
+        ctx.moveTo(-12, -7);
+        ctx.lineTo(-15, 0);
+        ctx.lineTo(-12, 7);
+        ctx.moveTo(-24, 0);
+        ctx.lineTo(-6, 0);
+        ctx.strokeStyle = 'rgba(255, 85, 0, 0.55)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+
+        // Cephalothorax (front diamond)
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(2, -5.5);
+        ctx.lineTo(-6, 0);
+        ctx.lineTo(2, 5.5);
+        ctx.closePath();
+        ctx.fillStyle = '#141414';
+        ctx.fill();
+        ctx.strokeStyle = '#F5F5F5';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        // Glowing ocelli eyes
+        ctx.fillStyle = spider.color;
+        ctx.shadowColor = spider.color;
+        ctx.shadowBlur = 8;
+        ctx.fillRect(6, -2.5, 2.4, 1.8);
+        ctx.fillRect(6, 0.7, 2.4, 1.8);
+        ctx.restore();
+      }
+
+      let lastFrameTs = performance.now();
+      function animationLoop(now) {
+        const dt = Math.min(0.05, (now - lastFrameTs) / 1000);
+        lastFrameTs = now;
+        const w = el.pdfImage.clientWidth;
+        const h = el.pdfImage.clientHeight;
+        if (w && h) {
+          updateSpiderPhysics(dt, now, w, h);
+          drawScene(now);
+        }
+        requestAnimationFrame(animationLoop);
+      }
+      requestAnimationFrame(animationLoop);
+
+      // CLICK ON CANVAS BOX TO INSPECT CITATION & VERDICT
+      function openInspectorForBox(b) {
+        state.selectedBox = b;
+        el.inspBadge.className = badgeClass(b.verdict);
+        el.inspBadge.textContent = b.verdict;
+        el.inspSource.textContent = `${b.sourceFile || 'paper.pdf'} · ${b.pageOrLine || ('Pág ' + b.page)}`;
+        el.inspStatement.textContent = b.statement || `Señal detectada (${b.kind || 'escaneo'})`;
+        el.inspQuote.textContent = b.quote || b.text || '';
+        el.inspRationale.textContent = b.rationale || 'Detectado mediante anclaje determinista PyMuPDF page.search_for(...).';
+        el.inspectorCard.classList.add('visible');
+      }
+
+      el.closeInspectorBtn.addEventListener('click', () => {
+        state.selectedBox = null;
+        el.inspectorCard.classList.remove('visible');
+      });
+
+      el.canvas.addEventListener('mousemove', e => {
+        const rect = el.canvas.getBoundingClientRect();
+        const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+        const boxes = state.boxesByPage.get(state.currentPage) || [];
+        const hit = [...boxes].reverse().find(
+          b => nx >= b.x0 - 0.006 && nx <= b.x1 + 0.006 && ny >= b.y0 - 0.006 && ny <= b.y1 + 0.006
+        );
+        el.canvas.style.cursor = hit ? 'pointer' : 'crosshair';
+      });
+
+      el.canvas.addEventListener('click', e => {
+        const rect = el.canvas.getBoundingClientRect();
+        const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+        const boxes = state.boxesByPage.get(state.currentPage) || [];
+        const hit = [...boxes].reverse().find(
+          b => nx >= b.x0 - 0.008 && nx <= b.x1 + 0.008 && ny >= b.y0 - 0.008 && ny <= b.y1 + 0.008
+        );
+        if (hit) {
+          openInspectorForBox(hit);
+        }
+      });
+
+      // RENDER DOSSIER PANEL
+      function renderLiveDossierPanel(finalDossier = null) {
+        el.dossierContainer.innerHTML = '';
+
+        if (finalDossier) {
+          const summarySec = document.createElement('div');
+          summarySec.className = 'dossier-section';
+          summarySec.innerHTML = `
+            <div class="section-title">
+              <span>Resumen Ejecutivo</span>
+              <span class="badge badge-verified">${finalDossier.recommendation.verdict} (${finalDossier.recommendation.confidence})</span>
+            </div>
+            <div style="color:var(--text-primary);line-height:1.5;margin-bottom:8px;"></div>
+            <div style="color:var(--text-secondary);font-size:11.5px;border-top:1px solid var(--border);padding-top:6px;"></div>
+          `;
+          summarySec.children[1].textContent = finalDossier.summary;
+          summarySec.children[2].textContent = `Recomendación editorial: ${finalDossier.recommendation.justification}`;
+          el.dossierContainer.appendChild(summarySec);
+        }
+
+        if (state.liveVerdicts.length > 0) {
+          const claimsSec = document.createElement('div');
+          claimsSec.className = 'dossier-section';
+          const title = document.createElement('div');
+          title.className = 'section-title';
+          title.textContent = `Dictámenes y Citas Verificadas (${state.liveVerdicts.length})`;
+          claimsSec.appendChild(title);
+
+          state.liveVerdicts.forEach(v => {
+            const card = document.createElement('div');
+            card.className = 'claim-card';
+
+            const top = document.createElement('div');
+            top.className = 'claim-top';
+            const cid = document.createElement('span');
+            cid.className = 'claim-id';
+            cid.textContent = `AFIRMACIÓN #${v.claim_id}`;
+            const bdg = document.createElement('span');
+            bdg.className = badgeClass(v.verdict);
+            bdg.textContent = v.verdict;
+            top.append(cid, bdg);
+
+            const stmt = document.createElement('div');
+            stmt.className = 'claim-stmt';
+            stmt.textContent = v.statement;
+
+            const rat = document.createElement('div');
+            rat.className = 'claim-rationale';
+            rat.textContent = v.rationale;
+
+            card.append(top, stmt, rat);
+
+            (v.citations || []).forEach(cit => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'citation-pill';
+              btn.textContent = `↳ [${cit.source_file} · ${cit.location_type} ${cit.page_or_line}] "${cit.quote}"`;
+              btn.addEventListener('click', () => {
+                if (cit.page_num && cit.bbox) {
+                  el.autoFollowToggle.checked = false;
+                  flushQueuedBoxesForManualBrowse();
+                  const targetBox = {
+                    page: cit.page_num,
+                    x0: cit.bbox.x0,
+                    y0: cit.bbox.y0,
+                    x1: cit.bbox.x1,
+                    y1: cit.bbox.y1,
+                    color: verdictColor(v.verdict),
+                    verdict: v.verdict,
+                    isVerdict: true,
+                    manualJump: true,
+                    claimId: v.claim_id,
+                    statement: v.statement,
+                    quote: cit.quote,
+                    rationale: v.rationale,
+                    sourceFile: cit.source_file,
+                    pageOrLine: cit.page_or_line,
+                  };
+                  state.navToken += 1;
+                  state.activeTarget = null;
+                  state.spiderPhase = 'IDLE';
+                  setActivePage(cit.page_num).then(() => {
+                    registerBoxOnPage(targetBox);
+                    enqueueVisitNode(targetBox);
+                    openInspectorForBox(targetBox);
+                  });
+                }
+              });
+              card.appendChild(btn);
+            });
+
+            claimsSec.appendChild(card);
+          });
+          el.dossierContainer.appendChild(claimsSec);
+        }
+
+        if (finalDossier) {
+          const gapsSec = document.createElement('div');
+          gapsSec.className = 'dossier-section';
+          const dc = finalDossier.data_and_code_check;
+          const rg = finalDossier.reporting_gaps;
+
+          const items = [
+            ...dc.verified.map(x => `[DATA VERIFIED] ${x}`),
+            ...dc.failed.map(x => `[DATA FAILED] ${x}`),
+            ...dc.not_run.map(x => `[NOT RUN / RESTRICTED] ${x}`),
+            ...rg.documented_problems.map(x => `[DOCUMENTED PROBLEM] ${x}`),
+            ...rg.missing_information.map(x => `[MISSING INFO] ${x}`),
+          ];
+
+          const hdr = document.createElement('div');
+          hdr.className = 'section-title';
+          hdr.textContent = 'Reproducción de Datos y Brechas de Reporte';
+          gapsSec.appendChild(hdr);
+
+          const ul = document.createElement('div');
+          ul.style.fontFamily = 'var(--font-mono)';
+          ul.style.fontSize = '11px';
+          ul.style.color = 'var(--text-secondary)';
+          ul.style.lineHeight = '1.55';
+          if (items.length === 0) {
+            ul.textContent = 'Sin brechas adicionales registradas.';
+          } else {
+            items.forEach(line => {
+              const row = document.createElement('div');
+              row.style.marginBottom = '4px';
+              row.textContent = `• ${line}`;
+              ul.appendChild(row);
+            });
+          }
+          gapsSec.appendChild(ul);
+          el.dossierContainer.appendChild(gapsSec);
+        }
+      }
+
+      // DOWNLOAD HELPERS
+      function triggerBlobDownload(filename, content, mimeType) {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      el.downloadJsonBtn.addEventListener('click', () => {
+        if (!state.completedPayload) return;
+        const pid = state.completedPayload.paper_id;
+        triggerBlobDownload(
+          `${pid}_dossier.json`,
+          JSON.stringify(state.completedPayload.dossier, null, 2),
+          'application/json;charset=utf-8'
+        );
+      });
+
+      el.downloadMdBtn.addEventListener('click', () => {
+        if (!state.completedPayload) return;
+        const pid = state.completedPayload.paper_id;
+        triggerBlobDownload(
+          `${pid}_dossier.md`,
+          state.completedPayload.dossier_markdown,
+          'text/markdown;charset=utf-8'
+        );
+      });
+
+      // =========================================================================
+      // SSE STREAM CONSUMER (POST /api/audit/stream)
+      // =========================================================================
+      function handleSseEvent(eventType, data) {
+        state.counters.total += 1;
+
+        if (eventType === 'log') {
+          appendLog(data.tag || 'AUDITOR', data.message || '', data.level || 'info');
+          if (typeof data.claims_count === 'number') {
+            state.counters.claims = data.claims_count;
+          }
+          if (data.sandbox_status) {
+            state.counters.sandbox = data.sandbox_status;
+          }
+          if (typeof data.restricted_delta === 'number') {
+            state.counters.restricted += data.restricted_delta;
+          }
+        } else if (eventType === 'page_scan') {
+          state.counters.stats += (data.stats_count || 0) + (data.refs_count || 0);
+          const scanBoxes = (data.boxes || [])
+            .slice()
+            .sort((a, b) => (a.y0 || 0) - (b.y0 || 0))
+            .slice(0, 2);
+
+          if (scanBoxes.length > 0) {
+            scanBoxes.forEach(b => {
+              enqueueVisitNode({
+                ...b,
+                page: b.page || data.page,
+                color: '#06B6D4',
+                verdict: 'Escaneo',
+                isVerdict: false,
+              });
+            });
+          } else if (typeof data.page === 'number') {
+            // Ensure every page 1..N is visited sequentially even if it has zero regex hits
+            enqueueVisitNode({
+              page: data.page,
+              x0: 0.16,
+              y0: 0.14,
+              x1: 0.46,
+              y1: 0.17,
+              color: '#06B6D4',
+              verdict: 'Escaneo',
+              isVerdict: false,
+              synthetic: true,
+            });
+          }
+        } else if (eventType === 'claim_verdict') {
+          state.liveVerdicts.push(data);
+          if (data.verdict === 'Verified') {
+            state.counters.verified += 1;
+          } else if (data.verdict === 'Cannot be assessed') {
+            state.counters.restricted += 1;
+          }
+          const color = verdictColor(data.verdict);
+          (data.citations || []).forEach(cit => {
+            if (cit.page_num && cit.bbox) {
+              enqueueVisitNode({
+                page: cit.page_num,
+                x0: cit.bbox.x0,
+                y0: cit.bbox.y0,
+                x1: cit.bbox.x1,
+                y1: cit.bbox.y1,
+                color,
+                verdict: data.verdict,
+                isVerdict: true,
+                claimId: data.claim_id,
+                statement: data.statement,
+                quote: cit.quote,
+                rationale: data.rationale,
+                sourceFile: cit.source_file,
+                pageOrLine: cit.page_or_line,
+              });
+            }
+          });
+          renderLiveDossierPanel();
+        } else if (eventType === 'complete') {
+          // Drop any unvisited cyan page_scan waypoints once the audit completes so verdict nodes finish cleanly
+          state.visitQueue = state.visitQueue.filter(n => n.isVerdict || n.manualJump);
+          state.completedPayload = data;
+          const dossier = data.dossier;
+          state.counters.claims = (dossier.main_claims || []).length;
+          state.counters.verified = (dossier.evidence_check || []).filter(c => c.verdict === 'Verified').length;
+          const notRunCount = (dossier.data_and_code_check?.not_run || []).length;
+          const unassessedCount = (dossier.evidence_check || []).filter(c => c.verdict === 'Cannot be assessed').length;
+          state.counters.restricted = notRunCount + unassessedCount;
+          if (state.counters.sandbox === '—') {
+            state.counters.sandbox = (dossier.data_and_code_check?.verified || []).length > 0 ? 'PASS' : 'N/A';
+          }
+
+          renderLiveDossierPanel(dossier);
+          el.downloadJsonBtn.disabled = false;
+          el.downloadMdBtn.disabled = false;
+          el.markdownPreview.textContent = data.dossier_markdown || '';
+
+          const m = data.metrics || {};
+          el.metricsSummaryBox.style.display = 'block';
+          el.metricsSummaryBox.textContent =
+            `Tiempo total: ${m.wall_clock_seconds}s · Llamadas Gemini: ${m.calls} · ` +
+            `Tokens: ${m.input_tokens} in / ${m.output_tokens} out · Costo est.: $${Number(m.estimated_cost_usd || 0).toFixed(5)} USD`;
+
+          appendLog(
+            'VALIDATOR',
+            `Auditoría finalizada en ${m.wall_clock_seconds}s. Recomendación: ${dossier.recommendation.verdict} (${dossier.recommendation.confidence}).`,
+            'success'
+          );
+          activateTab('tabDossier');
+        } else if (eventType === 'error') {
+          appendLog('AUDITOR', `Fallo de ejecución: ${data.detail || 'Error desconocido'}`, 'error');
+        }
+
+        updateCountersUI();
+      }
+
+      function syncApiKeyBadge() {
+        const hasKey = el.apiKeyInput.value.trim().length > 0;
+        if (hasKey) {
+          el.apiKeyStatusBadge.textContent = 'Clave lista en sesión';
+          el.apiKeyStatusBadge.className = 'key-status-badge key-status-ready';
+          el.apiKeyGroup.style.borderColor = '';
+        } else {
+          el.apiKeyStatusBadge.textContent = 'Sin clave (requerida)';
+          el.apiKeyStatusBadge.className = 'key-status-badge key-status-missing';
+        }
+      }
+
+      el.apiKeyInput.addEventListener('input', syncApiKeyBadge);
+      el.apiKeyInput.addEventListener('change', syncApiKeyBadge);
+      syncApiKeyBadge();
+
+      async function startLiveAudit() {
+        if (!state.activeSessionId || state.auditing) return;
+
+        const keyVal = el.apiKeyInput.value.trim();
+        if (!keyVal) {
+          activateTab('tabTerminal');
+          el.apiKeyGroup.style.borderColor = '#F59E0B';
+          el.apiKeyInput.focus();
+          appendLog(
+            'AUDITOR',
+            'Ingresa tu GEMINI_API_KEY en la barra superior para iniciar la auditoría.',
+            'warn'
+          );
+          return;
+        }
+
+        resetAuditOverlays();
+        state.auditing = true;
+        state.currentPage = 1;
+        spider.x = 0.5;
+        spider.y = 0.14;
+        spider.angle = Math.PI / 2;
+        spider.initialized = false;
+        state.counters = { total: 0, claims: 0, stats: 0, sandbox: '—', verified: 0, restricted: 0 };
+        updateCountersUI();
+        el.terminalStream.innerHTML = '';
+        el.autoFollowToggle.checked = true;
+        activateTab('tabTerminal');
+
+        el.startAuditBtn.disabled = true;
+        el.statusPill.textContent = 'AUDITING';
+        el.statusPill.style.color = '#FF5500';
+
+        // Always start live audit visually anchored on Page 1
+        await setActivePage(1);
+
+        const headers = {
+          'Content-Type': 'application/json',
+          'X-Gemini-Api-Key': keyVal,
+        };
+
+        try {
+          const resp = await fetch('/api/audit/stream', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ session_id: state.activeSessionId }),
+          });
+
+          if (!resp.ok) {
+            let detail = `HTTP ${resp.status}`;
+            try {
+              const errJson = await resp.json();
+              detail = errJson.detail || detail;
+            } catch (_) {}
+            throw new Error(detail);
+          }
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            let sepIdx;
+            while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
+              const rawFrame = buffer.slice(0, sepIdx);
+              buffer = buffer.slice(sepIdx + 2);
+
+              let evName = 'message';
+              const dataLines = [];
+              rawFrame.split('\n').forEach(line => {
+                if (line.startsWith('event:')) {
+                  evName = line.slice(6).trim();
+                } else if (line.startsWith('data:')) {
+                  dataLines.push(line.slice(5).trim());
+                }
+              });
+
+              if (dataLines.length > 0) {
+                try {
+                  const parsed = JSON.parse(dataLines.join('\n'));
+                  handleSseEvent(evName, parsed);
+                } catch (_) {}
+              }
+            }
+          }
+
+          el.statusPill.textContent = 'COMPLETE';
+          el.statusPill.style.color = '#22C55E';
+        } catch (err) {
+          el.statusPill.textContent = 'ERROR';
+          el.statusPill.style.color = '#EF4444';
+          appendLog('AUDITOR', String(err.message || err), 'error');
+        } finally {
+          state.auditing = false;
+          el.startAuditBtn.disabled = false;
+        }
+      }
+
+      el.startAuditBtn.addEventListener('click', startLiveAudit);
+
+      // INITIALIZE
+      loadPapersList();
+    })();
+  </script>
+</body>
+</html>

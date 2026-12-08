@@ -76,7 +76,16 @@ python run_audit.py --input ./collection --output ./output
 
 *(También puedes apuntar `--input` directamente a la carpeta de un solo paper o ejecutar en un paso el notebook `run_audit.ipynb`).*
 
-### 4. Ejecución de pruebas
+### 4. Consola Web Interactiva en Vivo — SourceAudit (`app.py` + `static/index.html`)
+Inicia el servidor FastAPI con streaming **Server-Sent Events (SSE)**, renderizado PDF página a página, araña procedural wireframe a 60 fps guiada por coordenadas reales `page.search_for(...)` y terminal forense en vivo:
+
+```bash
+python app.py
+# o bien: uvicorn app:app --host 127.0.0.1 --port 8000
+```
+Luego abre `http://127.0.0.1:8000` en tu navegador (puedes ingresar `GEMINI_API_KEY` en memoria desde la barra superior sin guardarla en disco, elegir cualquier estudio de `./collection` o subir un PDF + `.csv`/`.py`/`.R`).
+
+### 5. Ejecución de pruebas
 ```bash
 python -m pytest -v
 ```
@@ -96,7 +105,7 @@ Comparativa empírica auditando los **5 artículos reales** de la colección (`0
 | **Llamadas totales a Gemini API** | 11 llamadas | **11 llamadas** | 2 por paper + 1 síntesis |
 | **Tokens procesados** | 201,728 input / 18,307 output | **195,802 input / 11,804 output** | **-5,926 input (-2.9%) / -6,503 output (-35.5%)** |
 | **Papers fallidos (`failed_papers`)** | 0 / 5 (`0%` fallos) | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
-| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando | **20 / 20 tests pasando (100%)** | +3 tests Regla 5(a)(ii) (`resource_fetcher`) |
+| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando | **27 / 27 tests pasando (100%)** | +3 `resource_fetcher` + 7 `SourceAudit Web/SSE` |
 
 ### Síntesis científica generada (`./output/collection_summary.md`)
 - **Contraste de hallazgos (`conflicting_findings`):** Mientras en `01_Meigs_2008_Type_2_Diabetes` el puntaje de riesgo poligénico de 18 SNPs aporta una mejora marginal no significativa sobre factores clínicos tradicionales (estadístico *C* de `0.900` vs. `0.901`, `P = 0.49`), estudios como `03_Strittmatter_1993_APOE_Alzheimers` y `04_Parsons_2008_Glioblastoma` evidencian variantes genéticas específicas (`APOE-ε4` e `IDH1`) con tamaños de efecto pronunciados y utilidad diagnóstica/pronóstica directa.
@@ -125,8 +134,8 @@ Durante las pruebas reales sobre la colección se documentaron dos casos crític
 
 El proyecto se construyó bajo **Spec-Driven Development** ([SPEC.md](./SPEC.md)), combinando planificación arquitectónica, validación estricta de contratos y seguridad con delegación local de implementación mecánica y pruebas unitarias mediante **Qwen (`qwen2.5-coder:3b`)** a través de `local-worker-mcp`:
 
-- **Telemetría local verificada (`savings_metrics.json`, alcance acumulado de estación en `local-worker-mcp`, no filtrado por repositorio):** **81 tareas delegadas** a `qwen2.5-coder:3b` (**14 delegaciones** ejecutadas directamente durante la construcción secuencial de los Módulos 1–5 de este proyecto, con **12/14 = 85.7%** de aceptación sintáctica AST en primera pasada), registrando un acumulado exacto de **32,639 tokens de entrada (`prompt_tokens`)** y **59,002 tokens de salida generados (`completion_tokens`)**, para un total de **91,641 tokens procesados localmente** (ahorro estimado acumulado de **\$0.9851 USD** en API Cloud; corte registrado `2026-12-07T18:58:10`).
-- **Independencia total en producción:** El sistema entregado es **100% autocontenido**; ningún archivo de ejecución (`src/`, `run_audit.py`, `run_audit.ipynb` o `requirements.txt`) importa ni depende de herramientas locales de desarrollo (Ollama, Qwen o servidores MCP), requiriendo en tiempo de ejecución únicamente **Python** y la variable de entorno **`GEMINI_API_KEY`**.
+- **Telemetría local verificada (`savings_metrics.json`, alcance acumulado de estación en `local-worker-mcp`, no filtrado por repositorio):** **82 tareas delegadas** a `qwen2.5-coder:3b` (**15 delegaciones** ejecutadas directamente durante la construcción de este proyecto, con **13/15 = 86.7%** de aceptación sintáctica AST en primera pasada), registrando un acumulado exacto de **32,924 tokens de entrada (`prompt_tokens`)** y **59,285 tokens de salida generados (`completion_tokens`)**, para un total de **92,209 tokens procesados localmente** (ahorro estimado acumulado de **\$0.9912 USD** en API Cloud; corte registrado `2026-12-08T11:22:42`).
+- **Independencia total en producción:** El sistema entregado es **100% autocontenido**; ningún archivo de ejecución (`src/`, `run_audit.py`, `app.py`, `static/index.html`, `run_audit.ipynb` o `requirements.txt`) importa ni depende de herramientas locales de desarrollo (Ollama, Qwen o servidores MCP), requiriendo en tiempo de ejecución únicamente **Python** y la variable de entorno **`GEMINI_API_KEY`**.
 
 ---
 
