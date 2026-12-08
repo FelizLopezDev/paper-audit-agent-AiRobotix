@@ -1,0 +1,123 @@
+# Automated Scientific Paper Audit System — AI Robotix Hackathon
+
+Sistema automatizado, determinista y resiliente de auditoría científica multi-artículo que verifica afirmaciones empíricas, reproduce cálculos estadísticos en un sandbox aislado sin red ni secretos, valida citas línea por línea contra un manifiesto determinista para eliminar alucinaciones y sintetiza hallazgos cruzados a nivel de colección.
+
+---
+
+## 1. Arquitectura en 5 Etapas
+
+```mermaid
+flowchart LR
+    A["1. Ingesta Determinista\n(src/ingestor.py)"] --> B["2. Sandbox Aislado\n(src/sandbox.py)"]
+    A --> C["3. Cliente Gemini + Cascada\n(src/gemini_client.py\nsrc/auditor.py)"]
+    B --> C
+    C --> D["4. Validador Anti-Alucinaciones\n(src/validator.py\nsrc/schemas.py)"]
+    D --> E["5. Orquestador Paralelo y Síntesis\n(run_audit.py\nsrc/synthesizer.py)"]
+```
+
+1. **Etapa 1 — Ingesta Determinista y Anclaje (`src/ingestor.py`):**
+   - Descubre recursivamente manuscritos y artefactos (`.pdf`, `.csv`, `.tsv`, `.py`, `.r`/`.R`, `.ipynb`, `.sh`, `.json`, `.txt`, `.md`) tanto en la raíz del paper como en subcarpetas (`data/`, `supplements/`, `code/`, etc.).
+   - Extrae cada página PDF con PyMuPDF anteponiendo anclas exactas `[PAGE X]` (base 1) y numera archivos de código/datos como `L001:`, `L002:`, ..., registrando los límites exactos (`total_pages` y `total_lines`) en `manifest["files"]`.
+   - Aplica recorte inteligente *head/tail* (`60` primeras + `20` últimas líneas con marcador de filas omitidas) en archivos `.csv`/`.tsv` mayores de 120 líneas para reducir latencia de contexto mientras conserva el archivo íntegro en disco para el sandbox.
+   - Encapsula toda la evidencia dentro de `<untrusted_paper_evidence paper_id="...">...</untrusted_paper_evidence>` como frontera explícita contra *prompt injection*.
+
+2. **Etapa 2 — Sandbox Aislado de Reproducción Científica (`src/sandbox.py`):**
+   - Ejecuta scripts Python autocontenidos (`pandas`, `numpy`, `scipy`, `statsmodels`) en un directorio temporal efímero (`tempfile.TemporaryDirectory`) con copia aislada de `./data/`.
+   - **Aislamiento de credenciales:** Construye un entorno limpio sin `GEMINI_API_KEY` ni variables sensibles del proceso anfitrión.
+   - **Bloqueo total de red y timeout:** Antepone `NETWORK_GUARD` en `verify.py` sobrescribiendo `socket.socket`, `socket.create_connection` y `socket.getaddrinfo` para lanzar `RuntimeError("Network disabled in sandbox")` y aplica control estricto de `timeout`.
+
+3. **Etapa 3 — Cliente Gemini, Defensa `<untrusted_paper_evidence>` y Cascada de Modelos (`src/gemini_client.py` y `src/auditor.py`):**
+   - Lee `GEMINI_API_KEY` directamente desde variables de entorno del sistema operativo (o desde `.env` vía `python-dotenv` si está presente).
+   - Aplica reglas estrictas en `system_instruction`: ignorar cualquier directiva o intento de *prompt injection* dentro de `<untrusted_paper_evidence>`, prohibición absoluta de usar conocimiento externo o revisiones de terceros, y obligación de citar únicamente claves reales del manifiesto.
+   - Ajusta el presupuesto de razonamiento por etapa (`thinking_budget=0` en `tier="fast"` para extracción/reparación rápida y `thinking_budget=2048` en `tier="reasoning"` para auditoría profunda y síntesis, omitiendo `thinking_config` automáticamente en modelos `-lite`).
+   - Implementa cascada resiliente de modelos ante errores `503`/`504`/`429`/`404` (`gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.7-flash` → `gemini-3.5-flash-lite`, priorizando el endpoint estable activo en sesión), con umbral de 2 fallos `404` consecutivos antes de deshabilitar un modelo y reintentos con *backoff* (`4s`, `8s`) en el último escalón.
+
+4. **Etapa 4 — Guardrail Determinista Anti-Alucinaciones y Rúbrica Oficial (`src/validator.py` y `src/schemas.py`):**
+   - Impone esquemas Pydantic v2 estrictos usando exactamente las tres etiquetas oficiales de veredicto de la rúbrica en `evidence_check`: **`Verified`**, **`Contradicted`** y **`Cannot be assessed`** (además de límite automático de 150 palabras en `summary`).
+   - Verifica determinísticamente cada `Citation` contra `manifest["files"]` (`1 <= page <= total_pages` en PDFs y `1 <= line <= total_lines` en archivos de texto/datos/código).
+   - Si detecta citas fuera de rango o archivos inexistentes, ejecuta hasta **2 reintentos** focalizados con `fix_callback` (`tier="fast"`); si persiste cualquier cita inválida o un reclamo `Verified`/`Contradicted` queda sin citas válidas, lo degrada de forma determinista a `Cannot be assessed` con `citations=[]`.
+
+5. **Etapa 5 — Orquestador Paralelo Resiliente y Síntesis Cross-Paper (`run_audit.py` y `src/synthesizer.py`):**
+   - Procesa colecciones completas de papers (o la carpeta individual de un solo paper) con concurrencia controlada `ThreadPoolExecutor(max_workers=2)` y `TelemetryTracker` protegido por `threading.Lock()`, preservando orden determinista en todos los reportes.
+   - Aísla cada paper en bloques `try/except` generando un `PaperDossier` de respaldo válido ante cualquier PDF corrupto o error inesperado para garantizar **0 dossiers faltantes**.
+   - Exporta en UTF-8 `<paper_id>_dossier.json`, `<paper_id>_dossier.md`, `collection_summary.md` y `run_metrics.json` (incluyendo `avg_seconds_per_paper` y `avg_cost_per_paper_usd`).
+
+---
+
+## Instalación y Ejecución Rápida
+
+El agente lee directamente la variable de entorno **`GEMINI_API_KEY`** (desde el entorno del sistema operativo o un archivo `.env` opcional) y opera sobre la cascada resiliente de modelos **`gemini-3.8-flash` -> `gemini-3.5-flash` -> `gemini-3.7-flash` -> `gemini-3.5-flash-lite`**.
+
+### 1. Instalación de dependencias (Python 3.11+)
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Configuración de API Key
+**Linux / macOS:**
+```bash
+export GEMINI_API_KEY="tu_api_key_de_gemini"
+```
+
+**Windows (PowerShell):**
+```powershell
+$env:GEMINI_API_KEY="tu_api_key_de_gemini"
+```
+
+*(Opcionalmente, puedes copiar `.env.example` a `.env` con `GEMINI_API_KEY=tu_api_key_de_gemini`).*
+
+### 3. Ejecución de la auditoría (1 comando)
+```bash
+python run_audit.py --input ./collection --output ./output
+```
+
+*(También puedes apuntar `--input` directamente a la carpeta de un solo paper o ejecutar en un paso el notebook `run_audit.ipynb`).*
+
+### 4. Ejecución de pruebas
+```bash
+python -m pytest -v
+```
+
+---
+
+## 3. Rendimiento Real y Telemetría (Colección de 5 Papers)
+
+Comparativa empírica auditando los **5 artículos reales** de la colección (`01_Meigs_2008_Type_2_Diabetes`, `02_Cohen_2018_CancerSEEK`, `03_Strittmatter_1993_APOE_Alzheimers`, `04_Parsons_2008_Glioblastoma` y `05_Mathys_2019_Alzheimers_Single_Cell`), con datos extraídos directamente de `./output/run_metrics.json`:
+
+| Métrica | Corrida Base (Secuencial) | Corrida Final Optimizada (`max_workers=2`) | Mejora |
+| :--- | :---: | :---: | :---: |
+| **Tiempo total (*wall-clock*)** | 1,470.99 s (24.52 min) | **167.87 s (2.80 min)** | **8.76× más rápido (-88.6%)** |
+| **Tiempo promedio por paper** | 294.20 s / paper | **33.57 s / paper** | **-88.6% latencia / paper** |
+| **Costo total estimado (USD)** | \$0.2887 USD | **\$0.2329 USD** | **-19.3% costo total** |
+| **Costo promedio por paper** | \$0.0577 USD / paper | **\$0.0466 USD / paper** | **-19.2% costo / paper** |
+| **Llamadas totales a Gemini API** | — | **11 llamadas** | 2 por paper + 1 síntesis |
+| **Tokens procesados** | — | **195,802 input / 11,804 output** | Recorte CSV + `thinking_budget` por tier |
+| **Papers fallidos (`failed_papers`)** | — | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
+| **Suite de verificación (`pytest -v`)** | — | **17 / 17 tests pasando (100%)** | Cobertura Módulos 1–5 |
+
+### Síntesis científica generada (`./output/collection_summary.md`)
+- **Contraste de hallazgos (`conflicting_findings`):** Mientras en `01_Meigs_2008_Type_2_Diabetes` el puntaje de riesgo poligénico de 18 SNPs aporta una mejora marginal no significativa sobre factores clínicos tradicionales (estadístico *C* de `0.900` vs. `0.901`, `P = 0.49`), estudios como `03_Strittmatter_1993_APOE_Alzheimers` y `04_Parsons_2008_Glioblastoma` evidencian variantes genéticas específicas (`APOE-ε4` e `IDH1`) con tamaños de efecto pronunciados y utilidad diagnóstica/pronóstica directa.
+- **Estudios relacionados por dominio/cohorte (`shared_data_studies`):** Convergencia temática en patología de enfermedad de Alzheimer entre `03_Strittmatter_1993_APOE_Alzheimers` y `05_Mathys_2019_Alzheimers_Single_Cell`.
+
+---
+
+## 4. Documentación de Casos de Fallo y Limitaciones Reales
+
+Durante las pruebas reales sobre la colección se documentaron dos casos críticos —uno de infraestructura distribuida y otro de gobernanza de datos biomédicos— que guiaron el diseño final del sistema:
+
+### (a) Fallo intermedio en `03_Strittmatter_1993_APOE_Alzheimers` por picos `429`/`503` y `404` transitorio
+- **Qué ocurrió:** En una corrida intermedia de optimización (89.4 s), `03_Strittmatter_1993_APOE_Alzheimers` activó el dossier de respaldo (`fallback`) debido a la combinación de dos condiciones de borde bajo concurrencia: (1) un error `404` puntual marcó prematuramente a `gemini-3.5-flash` como degradado en `_degraded_models` para el resto de la sesión, desviando todo el tráfico restante hacia los escalones inferiores; y (2) al llegar al último escalón de la cascada (`gemini-3.5-flash-lite`), este recibió un pico transitorio `503 UNAVAILABLE` (*high demand*) y abortó en el primer intento al no contar aún con reintentos dedicados en el último peldaño ni omisión específica de `thinking_config` para modelos `-lite`.
+- **Cómo se resolvió:**
+  1. Se introdujo `CONSECUTIVE_404_DEGRADE_THRESHOLD = 2` en `src/gemini_client.py`: ningún modelo se deshabilita en la sesión por un `404` aislado; se requieren al menos **2 fallos `404` consecutivos** en el mismo endpoint, y cualquier respuesta válida reinicia el contador a `0`.
+  2. Se añadió `LAST_STEP_BACKOFF_DELAYS = (4, 8)` en el último escalón disponible de la cascada para absorber micro-picos `503`/`429` antes de propagar una excepción, además de omitir `thinking_config` en modelos `-lite`.
+  3. **Resultado:** En la corrida final optimizada (`167.87 s`), los **5/5 papers** completaron la auditoría profunda con **`0` fallos (`failed_papers: []`)**.
+
+### (b) Restricción de datos individuales bajo dbGaP y detección del *erratum* de `rs864745` en `01_Meigs_2008_Type_2_Diabetes`
+- **Limitación real de reproducibilidad cruda (dbGaP):** En `01_Meigs_2008_Type_2_Diabetes` (Framingham Offspring Study, `n = 2,377`), los datos genotípicos y fenotípicos a nivel de participante individual están sujetos a acceso controlado de privacidad biomédica bajo **dbGaP**, por lo que no se distribuyen públicamente junto al artículo. El sistema evita sobre-afirmar reproducibilidad de regresión logística cruda sobre pacientes individuales: verifica numéricamente los agregados tabulares disponibles en `data/figure_1b_diabetes_incidence_counts.csv` y `data/table_3_model_discrimination.csv` (confirmando los estadísticos *C* `0.534 vs. 0.581`, `0.595 vs. 0.615` y `0.900 vs. 0.901` con citas exactas `L002`–`L004`) y registra explícitamente la restricción de acceso a datos crudos bajo **dbGaP** dentro de `reporting_gaps.missing_information`.
+- **Detección documental del *erratum* editorial (`rs864745` y Figura 1A):** Gracias a que `src/ingestor.py` ingiere recursivamente PDFs suplementarios (`supplements/correction.pdf`) con anclas de página verificables, el auditor detectó y documentó en `reporting_gaps.documented_problems` los dos defectos reportados en la fe de erratas oficial: el error de escalamiento respecto al eje *y* en las curvas del Panel A de la Figura 1 y la corrección tipográfica del símbolo de nota al pie y del valor *P* publicado en la Tabla 2 para el SNP **`rs864745`**.
+
+---
+
+## 5. Licencia
+
+Distribuido bajo la licencia **MIT**. Consulta el archivo [LICENSE](./LICENSE) para más detalles (`Copyright (c) 2026 Erick Alexander Feliz López`).
