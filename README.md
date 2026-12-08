@@ -123,7 +123,10 @@ Durante las pruebas reales sobre la colección se documentaron dos casos crític
 
 ## Metodología de Desarrollo
 
-El proyecto se construyó bajo **Spec-Driven Development** ([SPEC.md](./SPEC.md)), combinando planificación arquitectónica, validación estricta de contratos y seguridad con delegación local de implementación mecánica y pruebas unitarias mediante **Qwen (`qwen2.5-coder:3b`)**. El sistema entregado es **100% autocontenido**: no incluye ni depende de herramientas locales de desarrollo (Ollama, Qwen o servidores MCP) y en tiempo de ejecución requiere únicamente **Python** (con las dependencias de `requirements.txt`) y la variable de entorno **`GEMINI_API_KEY`**.
+El proyecto se construyó bajo **Spec-Driven Development** ([SPEC.md](./SPEC.md)), combinando planificación arquitectónica, validación estricta de contratos y seguridad con delegación local de implementación mecánica y pruebas unitarias mediante **Qwen (`qwen2.5-coder:3b`)** a través de `local-worker-mcp`:
+
+- **Telemetría local verificada (`savings_metrics.json`, alcance acumulado de estación en `local-worker-mcp`, no filtrado por repositorio):** **81 tareas delegadas** a `qwen2.5-coder:3b` (**14 delegaciones** ejecutadas directamente durante la construcción secuencial de los Módulos 1–5 de este proyecto, con **12/14 = 85.7%** de aceptación sintáctica AST en primera pasada), registrando un acumulado exacto de **32,639 tokens de entrada (`prompt_tokens`)** y **59,002 tokens de salida generados (`completion_tokens`)**, para un total de **91,641 tokens procesados localmente** (ahorro estimado acumulado de **\$0.9851 USD** en API Cloud; corte registrado `2026-12-07T18:58:10`).
+- **Independencia total en producción:** El sistema entregado es **100% autocontenido**; ningún archivo de ejecución (`src/`, `run_audit.py`, `run_audit.ipynb` o `requirements.txt`) importa ni depende de herramientas locales de desarrollo (Ollama, Qwen o servidores MCP), requiriendo en tiempo de ejecución únicamente **Python** y la variable de entorno **`GEMINI_API_KEY`**.
 
 ---
 
