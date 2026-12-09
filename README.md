@@ -1,5 +1,9 @@
 # SourceAudit — Auditoría Científica y Forense Determinista
 
+**Video Demostrativo:** https://www.youtube.com/watch?v=DDh5Ugwon7c
+**Caso de Prueba Multi-Tabla:** `external_test/` (informe sintético MIP-RD y 3 tablas CSV)
+
+
 ## 1. Descripción
 
 **SourceAudit** audita de forma determinista (`temperature=0.0`, `seed=42`) artículos científicos e informes PDF contrastándolos frente a una o múltiples tablas CSV reales.
@@ -48,9 +52,17 @@ Configura `.env` en el servidor (ignorado por Git): `GEMINI_API_KEY=tu_api_key_d
 
 ```powershell
 # Ejecutar las 39 pruebas automatizadas (mod1 a mod10)
+
+**Video Demostrativo:** https://www.youtube.com/watch?v=DDh5Ugwon7c
+**Caso de Prueba Multi-Tabla:** `external_test/` (informe sintético MIP-RD y 3 tablas CSV)
+
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Levantar la app web en http://127.0.0.1:5000 (subir PDF + CSV directamente)
+
+**Video Demostrativo:** https://www.youtube.com/watch?v=DDh5Ugwon7c
+**Caso de Prueba Multi-Tabla:** `external_test/` (informe sintético MIP-RD y 3 tablas CSV)
+
 .\.venv\Scripts\python.exe app.py
 ```
 

@@ -1,0 +1,11 @@
+﻿provincia_id,provincia,region,unidades_activas,efectivos_desplegados,presupuesto_comprometido_usd,desembolso_bruto_rd,penalidad_rd,desembolso_neto_rd
+PROV-01,Distrito Nacional,Metropolitana,4,800,"US$ 4,500,000.00","RD$ 238,000,000.00","RD$ 8,000,000.00","RD$ 230,000,000.00"
+PROV-02,Santo Domingo,Metropolitana,4,650,"US$ 3,700,000.00","RD$ 197,000,000.00","RD$ 7,000,000.00","RD$ 190,000,000.00"
+PROV-03,Santiago,Norte,3,450,"US$ 2,700,000.00","RD$ 143,000,000.00","RD$ 5,000,000.00","RD$ 138,000,000.00"
+PROV-04,La Vega,Norte,2,250,"US$ 1,500,000.00","RD$ 80,000,000.00","RD$ 3,000,000.00","RD$ 77,000,000.00"
+PROV-05,Duarte,Norte,1,180,"US$ 1,100,000.00","RD$ 58,000,000.00","RD$ 2,000,000.00","RD$ 56,000,000.00"
+PROV-06,Puerto Plata,Norte,1,170,"US$ 1,000,000.00","RD$ 52,000,000.00","RD$ 2,000,000.00","RD$ 50,000,000.00"
+PROV-07,La Altagracia,Este,2,260,"US$ 1,500,000.00","RD$ 79,000,000.00","RD$ 3,000,000.00","RD$ 76,000,000.00"
+PROV-08,San Cristobal,Sur,1,180,"US$ 1,000,000.00","RD$ 53,000,000.00","RD$ 2,000,000.00","RD$ 51,000,000.00"
+PROV-09,Peravia,Sur,1,130,"US$ 750,000.00","RD$ 40,000,000.00","RD$ 1,500,000.00","RD$ 38,500,000.00"
+PROV-10,Barahona,Sur,1,130,"US$ 750,000.00","RD$ 40,000,000.00","RD$ 1,500,000.00","RD$ 38,500,000.00"

@@ -1,0 +1,21 @@
+﻿unidad_id,provincia_id,tipo_unidad,blindaje_verificado,telemetria_gps_activa,certificacion_tecnica_aprobada
+UNI-01,PROV-01,Comando Tactico,1,1,1
+UNI-02,PROV-01,Patrulla Preventiva,1,1,1
+UNI-03,PROV-01,Patrulla Preventiva,1,1,1
+UNI-04,PROV-01,Unidad Reaccion,1,0,0
+UNI-05,PROV-02,Comando Tactico,1,1,1
+UNI-06,PROV-02,Patrulla Preventiva,1,1,1
+UNI-07,PROV-02,Patrulla Preventiva,1,0,0
+UNI-08,PROV-02,Unidad Reaccion,0,1,0
+UNI-09,PROV-03,Comando Tactico,1,1,1
+UNI-10,PROV-03,Patrulla Preventiva,1,1,1
+UNI-11,PROV-03,Unidad Reaccion,1,0,0
+UNI-12,PROV-04,Comando Tactico,1,1,1
+UNI-13,PROV-04,Patrulla Preventiva,1,1,1
+UNI-14,PROV-05,Patrulla Preventiva,1,0,0
+UNI-15,PROV-06,Patrulla Preventiva,1,1,1
+UNI-16,PROV-07,Comando Tactico,1,1,1
+UNI-17,PROV-07,Patrulla Preventiva,1,1,1
+UNI-18,PROV-08,Patrulla Preventiva,1,1,1
+UNI-19,PROV-09,Patrulla Preventiva,0,1,0
+UNI-20,PROV-10,Patrulla Preventiva,1,1,1
