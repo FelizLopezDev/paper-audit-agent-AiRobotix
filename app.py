@@ -902,6 +902,22 @@ def _run_live_audit_pipeline(
                         ),
                     },
                 )
+            if (
+                raw_dossier.recommendation.verdict != final_dossier.recommendation.verdict
+                or raw_dossier.recommendation.confidence != final_dossier.recommendation.confidence
+            ):
+                emit(
+                    "log",
+                    {
+                        "tag": "VALIDATOR",
+                        "level": "warn",
+                        "message": (
+                            f"Reconciliación editorial: veredicto global ajustado de "
+                            f"{raw_dossier.recommendation.verdict} ({raw_dossier.recommendation.confidence}) a "
+                            f"{final_dossier.recommendation.verdict} ({final_dossier.recommendation.confidence})."
+                        ),
+                    },
+                )
             emit(
                 "log",
                 {

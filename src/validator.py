@@ -16,7 +16,8 @@ FAIL_CLOSED_GUARDRAIL_NOTE: str = (
 )
 
 _CHECK_LINE_RE = re.compile(r"\b(CLAIM_CHECK|RECALC)\b[\s|:]*(.*)$", re.IGNORECASE | re.MULTILINE)
-_KV_RE = re.compile(r"([A-Za-z_][\w\-]*)\s*[=:]\s*([^|;]+)")
+_ERROR_LINE_RE = re.compile(r"\bCLAIM_ERROR\b[\s|:]*(.*)$", re.IGNORECASE | re.MULTILINE)
+_KV_RE = re.compile(r"([A-Za-z_][\w\-]*)\s*[=:]\s*([^|;\r\n]+)")
 _NUM_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
 _BENIGN_REF_RE = re.compile(
     r"\b(?:section|sec\.?|figure|fig\.?|table|tab\.?|chapter|cap[ií]tulo|secci[oó]n|tabla|figura|"
@@ -541,6 +542,89 @@ def rationale_explicitly_contradicts(rationale: str | None) -> bool:
     return False
 
 
+def parse_claim_errors(sandbox_stdout: str | None) -> dict[int, str]:
+    """Return {claim_id: error_message} for any per-claim CLAIM_ERROR lines emitted by the sandbox."""
+    errors: dict[int, str] = {}
+    for line_match in _ERROR_LINE_RE.finditer(sandbox_stdout or ""):
+        fields = {k.lower(): v.strip() for k, v in _KV_RE.findall(line_match.group(1))}
+        claim_num = _first_number(fields.get("claim_id") or fields.get("claim"))
+        if claim_num is None:
+            continue
+        err_msg = fields.get("error") or fields.get("msg") or "Unhandled per-claim sandbox exception"
+        errors[int(claim_num)] = err_msg
+    return errors
+
+
+def reconcile_editorial_recommendation(dossier: PaperDossier) -> PaperDossier:
+    """Deterministically reconcile global Editorial Recommendation with final per-claim verdicts.
+
+    - If >= 1 claim is 'Contradicted', global verdict can NEVER remain 'Accept':
+      set to 'Reject' when a strict majority (> 50%) of claims are 'Contradicted',
+      otherwise upgrade 'Accept' / 'Minor revision' to 'Major revision'.
+    - If 0 claims are 'Contradicted' and >= 50% of claims are 'Cannot be assessed',
+      downgrade 'Accept' to 'Minor revision' with Low/Medium confidence and explain that
+      multiple quantitative claims lack reproducible tabular verification in the sandbox.
+    """
+    current = dossier.model_copy(deep=True)
+    checks = current.evidence_check
+    total = len(checks)
+    if total == 0:
+        return current
+
+    contradicted_ids = [c.claim_id for c in checks if c.verdict == "Contradicted"]
+    unassessed_ids = [c.claim_id for c in checks if c.verdict == "Cannot be assessed"]
+    n_contra = len(contradicted_ids)
+    n_unassessed = len(unassessed_ids)
+    prior_just = current.recommendation.justification.strip()
+
+    if n_contra >= 1:
+        majority_contradicted = (n_contra * 2) > total
+        if majority_contradicted:
+            if current.recommendation.verdict != "Reject":
+                old_verdict = current.recommendation.verdict
+                current.recommendation.verdict = "Reject"
+                note = (
+                    f"[Editorial Reconciliation] Global verdict overridden from '{old_verdict}' to 'Reject': "
+                    f"majority of evaluated claims ({n_contra}/{total}, claim_id={contradicted_ids}) were "
+                    f"Contradicted by anchored evidence or sandbox recalculation."
+                )
+                current.recommendation.justification = (
+                    f"{note} {prior_just}".strip() if prior_just else note
+                )
+        elif current.recommendation.verdict in ("Accept", "Minor revision"):
+            old_verdict = current.recommendation.verdict
+            current.recommendation.verdict = "Major revision"
+            note = (
+                f"[Editorial Reconciliation] Global verdict overridden from '{old_verdict}' to 'Major revision': "
+                f"{n_contra}/{total} evaluated claim(s) (claim_id={contradicted_ids}) were Contradicted by "
+                f"anchored evidence or sandbox recalculation."
+            )
+            current.recommendation.justification = (
+                f"{note} {prior_just}".strip() if prior_just else note
+            )
+        return current
+
+    if (n_unassessed * 2) >= total:
+        target_confidence = "Low" if (n_unassessed / total) >= 0.75 else "Medium"
+        if current.recommendation.verdict == "Accept":
+            current.recommendation.verdict = "Minor revision"
+            current.recommendation.confidence = target_confidence
+            note = (
+                f"[Editorial Reconciliation] Global verdict downgraded from 'Accept' to 'Minor revision' "
+                f"(confidence={target_confidence}): {n_unassessed}/{total} claim(s) (claim_id={unassessed_ids}) "
+                f"are 'Cannot be assessed' because multiple quantitative claims lack reproducible tabular "
+                f"verification in the isolated sandbox."
+            )
+            current.recommendation.justification = note
+        elif (
+            current.recommendation.verdict == "Minor revision"
+            and current.recommendation.confidence == "High"
+        ):
+            current.recommendation.confidence = target_confidence
+
+    return current
+
+
 def enforce_post_audit_guardrails(
     dossier: PaperDossier,
     *,
@@ -559,6 +643,7 @@ def enforce_post_audit_guardrails(
     3. Rule A (Fail-Closed Tabular Guardrail): when .csv files exist in the session, downgrade any
        quantitative claim still marked 'Verified' without an executed sandbox CLAIM_CHECK to
        'Cannot be assessed'.
+    4. Global Editorial Recommendation reconciliation against final per-claim verdicts.
     """
     statements = claim_statements or {c.claim_id: c.statement for c in dossier.main_claims}
     current = enforce_claim_check_contradictions(
@@ -571,8 +656,14 @@ def enforce_post_audit_guardrails(
 
     csv_present = has_tabular_csv_data(manifest, data_dir=data_dir)
     executed_checks = parse_executed_claim_checks(sandbox_stdout)
+    claim_errors = parse_claim_errors(sandbox_stdout)
     legacy_repro = _has_legacy_single_claim_reproduction(sandbox_stdout, statements)
     quant_ids = set(quantitative_claim_ids or set())
+
+    for cid, err_msg in sorted(claim_errors.items()):
+        entry = f"Sandbox CLAIM_ERROR on claim_id={cid}: {err_msg}"
+        if entry not in current.data_and_code_check.failed:
+            current.data_and_code_check.failed.append(entry)
 
     for check in current.evidence_check:
         # Rule B: Coherencia Etiqueta vs. Razonamiento
@@ -590,12 +681,14 @@ def enforce_post_audit_guardrails(
             if is_quant and not has_executed_check:
                 check.verdict = "Cannot be assessed"
                 prior = check.rationale.strip()
+                err_detail = (
+                    f" (Sandbox CLAIM_ERROR: {claim_errors[check.claim_id]})"
+                    if check.claim_id in claim_errors
+                    else ""
+                )
+                suffix = f"{FAIL_CLOSED_GUARDRAIL_NOTE}{err_detail}"
                 if FAIL_CLOSED_GUARDRAIL_NOTE not in prior:
-                    check.rationale = (
-                        f"{prior} {FAIL_CLOSED_GUARDRAIL_NOTE}".strip()
-                        if prior
-                        else FAIL_CLOSED_GUARDRAIL_NOTE
-                    )
+                    check.rationale = f"{prior} {suffix}".strip() if prior else suffix
 
     current.evidence_check.sort(key=lambda c: c.claim_id)
-    return current
+    return reconcile_editorial_recommendation(current)

@@ -67,7 +67,16 @@ def build_multi_table_catalog(data_dir: str | Path | None) -> str:
                 )
             else:
                 sample_vals = series.dropna().astype(str).unique()[:4].tolist()
-                col_lines.append(f"  - {col} ({dtype}): sample={sample_vals}")
+                has_dirty_currency = any(
+                    any(sym in val for sym in ("RD$", "US$", "$", "€"))
+                    for val in sample_vals
+                )
+                dirty_hint = (
+                    " [dirty currency/numeric string -> sanitize with clean_num()]"
+                    if has_dirty_currency
+                    else ""
+                )
+                col_lines.append(f"  - {col} ({dtype}): sample={sample_vals}{dirty_hint}")
 
         header = f"FILE: {rel_path} | rows={len(df)} | cols={len(df.columns)}"
         sections.append(header + ("\n" + "\n".join(col_lines) if col_lines else ""))

@@ -26,6 +26,7 @@ from src.validator import (
     enforce_claim_check_contradictions,
     enforce_post_audit_guardrails,
     parse_claim_check_discrepancies,
+    reconcile_editorial_recommendation,
     validate_and_sanitize_dossier,
 )
 
@@ -134,6 +135,28 @@ class CitationFixes(BaseModel):
     citations: list[Citation]
 
 
+CLEAN_NUM_AND_CLAIM_ISOLATION_RULES = (
+    "5. MANDATORY CURRENCY/NA SANITIZER (clean_num): Define this exact helper function at the very top "
+    "of verification_script and apply it to EVERY numeric/financial/percentage column loaded from CSV "
+    "before summing, averaging, filtering, or dividing (handles 'RD$ 240,000,000.00', 'US$', '$', '€', "
+    "thousands commas, spaces, and 'N/A'):\n"
+    "    def clean_num(series):\n"
+    "        cleaned = (\n"
+    "            series.astype(str)\n"
+    "            .str.replace(r'(?:RD\\$|US\\$|\\$|€|,|\\s)', '', regex=True)\n"
+    "        )\n"
+    "        return pd.to_numeric(cleaned, errors='coerce')\n"
+    "6. PER-CLAIM TRY/EXCEPT ISOLATION (CLAIM_ERROR): Wrap the calculation of EVERY SINGLE claim "
+    "(claim_id = 1..N) inside its own independent block:\n"
+    "    cid = <claim_id>\n"
+    "    try:\n"
+    "        # compute metric for claim_id=cid using clean_num(...) and print CLAIM_CHECK\n"
+    "    except Exception as e:\n"
+    "        print(f'CLAIM_ERROR | claim_id={cid} | error={e}')\n"
+    "A dirty column, parsing error, or missing key in claim_id=2 MUST NEVER abort the script or prevent "
+    "claim_id=3..N from executing.\n"
+)
+
 MULTI_TABLE_RECONCILIATION_RULES = (
     "MANDATORY MULTI-TABLE RECONCILIATION & FULL COVERAGE RULES (verification_script):\n"
     "1. STRICT 1-TO-N CLAIM_CHECK COVERAGE (NO SKIPPING INTERMEDIATE CLAIMS): You MUST generate and print "
@@ -146,8 +169,9 @@ MULTI_TABLE_RECONCILIATION_RULES = (
     "2. DECOMPOSITION OF COMPOSITE TOTALS & RATIOS: NEVER validate an aggregate total (e.g. "
     "RD$ 441,000,000) or a composite ratio (e.g. BCR = 2.45) by accepting subtotals narrated in the PDF "
     "text as truth. Identify ALL component columns across ALL loaded CSVs in the catalog (for example, "
-    "ahorro_salud_dop + ahorro_energetico_dop + valor_educativo_dop vs inversion_total_dop), sum them "
-    "directly from the raw CSV rows, and recompute every composite total and ratio from scratch.\n"
+    "ahorro_salud_dop + ahorro_energetico_dop + valor_educativo_dop vs inversion_total_dop), sanitize each "
+    "with clean_num(...), sum them directly from the raw CSV rows, and recompute every composite total and "
+    "ratio from scratch.\n"
     "3. MULTI-TABLE CROSS-JOIN (pd.merge): Whenever multiple CSVs share join keys listed under "
     "DETECTED MULTI-TABLE JOIN KEYS (such as sector_id), merge them explicitly with "
     "pd.merge(..., on=<shared_keys>, how='outer') before applying cross-domain filters or aggregations.\n"
@@ -155,6 +179,7 @@ MULTI_TABLE_RECONCILIATION_RULES = (
     "for text/category filters instead of exact equality (==), and NEVER use 'assert' (which aborts the "
     "entire script on the first discrepancy); print each CLAIM_CHECK comparison and continue until all "
     "claims 1..N are evaluated.\n"
+    + CLEAN_NUM_AND_CLAIM_ISOLATION_RULES
 )
 
 STATISTICAL_RECALCULATION_DIRECTIVE = (
@@ -247,7 +272,10 @@ STRICT_AUDITOR_SYSTEM_INSTRUCTION = (
     "was omitted or Not Run (use 'Cannot be assessed'). Furthermore, your verdict label MUST match your "
     "rationale: if your rationale concludes that a claim 'conflicts with', 'directly contradicts', or "
     "'is contradicted', the verdict MUST be 'Contradicted' (never 'Verified').\n"
-    "8. Evaluate claims in ascending claim_id order and keep evidence_check in that same order."
+    "8. Evaluate claims in ascending claim_id order and keep evidence_check in that same order.\n"
+    "9. EDITORIAL RECOMMENDATION ALIGNMENT: Never set recommendation.verdict to 'Accept' if any claim is "
+    "'Contradicted' (use 'Major revision', or 'Reject' if the majority of claims are 'Contradicted') or "
+    "if >= 50% of claims are 'Cannot be assessed' (use 'Minor revision' with Low/Medium confidence)."
 )
 
 CITATION_FIX_SYSTEM_INSTRUCTION = (
@@ -359,9 +387,12 @@ def build_step1_script_directive(
             "MULTI-TABLE CSV SCHEMA, BASE STATS & JOIN CATALOG (inspected directly from active data/):\n"
             f"{tabular_catalog}\n\n"
             f"{MULTI_TABLE_RECONCILIATION_RULES}"
-            "Evaluate EVERY Claim 1..N whose columns appear in any CSV above (including conditional "
-            "subgroup filters, pd.merge(..., how='outer') across shared join keys, and full decomposition "
-            "of composite totals/ratios from raw component columns rather than PDF subtotals), plus "
+            "Evaluate EVERY Claim 1..N whose columns appear in any CSV above (defining clean_num(series) "
+            "at the top of the script to strip 'RD$', 'US$', '$', '€', commas and spaces before "
+            "pd.to_numeric(..., errors='coerce'), wrapping EACH claim_id=1..N in its own independent "
+            "try/except block printing 'CLAIM_ERROR | claim_id={cid} | error={e}' on error, using "
+            "pd.merge(..., how='outer') across shared join keys, and decomposing composite totals/ratios "
+            "from raw component columns rather than PDF subtotals), plus "
             "recompute every inferential statistic and p-value (pooled AND unpooled two-proportion Z-tests), "
             "printing one structured CLAIM_CHECK line per claim to stdout. Counts reported only in the PDF "
             "text may be hard-coded as literals with a comment citing [PAGE N]. Only set verification_script "
