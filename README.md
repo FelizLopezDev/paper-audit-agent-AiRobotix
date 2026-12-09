@@ -6,6 +6,8 @@
 Reproduce cada cálculo desde cero en un **sandbox Python aislado** (sin red ni secretos), anclando páginas y líneas exactas (`[PAGE X]` / `L001:`) para impedir alucinaciones.
 Sus guardrails *fail-closed* bloquean cifras sin respaldo tabular ejecutable y reconcilian los dictámenes individuales (`Verified`, `Contradicted`, `Cannot be assessed`) con el veredicto editorial global.
 
+<img width="949" height="491" alt="Screenshot 2026-12-09 121913" src="https://github.com/user-attachments/assets/8e12f5d4-1a4c-4671-9622-22d5514251e1" />
+
 ---
 
 ## 2. Arquitectura y Flujo del Sistema
