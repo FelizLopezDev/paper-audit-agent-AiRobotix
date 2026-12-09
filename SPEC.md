@@ -1,3 +1,5 @@
+> **Nota de versión:** Especificación arquitectónica inicial (v1.0) utilizada durante el desarrollo guiado por especificaciones. Para la arquitectura final implementada en `v1.3-final` (`gemini-2.5-flash`, catálogo multi-tabla, visor web SSE `app.py` y 39 pruebas en `mod1`–`mod10`), consulta [README.md](README.md).
+
 # SPEC.md — Automated Scientific Paper Audit System (AI Robotix Hackathon)
 
 ## 1. Protocolo de Orquestación para Antigravity (Carbon)
