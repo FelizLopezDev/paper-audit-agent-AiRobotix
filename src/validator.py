@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 import re
 
 from src.schemas import Citation, ClaimVerification, PaperDossier
@@ -10,9 +11,59 @@ from src.schemas import Citation, ClaimVerification, PaperDossier
 INFERENTIAL_ABS_TOLERANCE: float = 0.05  # Z, t, chi2, odds ratio, p-value: reported_stat vs recomputed_stat
 DESCRIPTIVE_ABS_TOLERANCE: float = 0.01  # proportions / frequencies vs data/*.csv
 
+FAIL_CLOSED_GUARDRAIL_NOTE: str = (
+    "[Fail-Closed Guardrail] Quantitative claim lacks deterministic sandbox execution against attached tabular data."
+)
+
 _CHECK_LINE_RE = re.compile(r"\b(CLAIM_CHECK|RECALC)\b[\s|:]*(.*)$", re.IGNORECASE | re.MULTILINE)
 _KV_RE = re.compile(r"([A-Za-z_][\w\-]*)\s*[=:]\s*([^|;]+)")
 _NUM_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
+_BENIGN_REF_RE = re.compile(
+    r"\b(?:section|sec\.?|figure|fig\.?|table|tab\.?|chapter|cap[ií]tulo|secci[oó]n|tabla|figura|"
+    r"anexo|appendix|art[ií]culo|page|p[aá]g\.?|step|stage|phase|tier|gpt-|llama-?)\s*\d+(?:\.\d+)*\b"
+    r"|\((?:[^()]*?\b(?:19|20)\d{2}[a-z]?\b[^()]*)\)",
+    re.IGNORECASE,
+)
+_QUANTITATIVE_SIGNAL_RE = re.compile(
+    r"(?:RD\$|US\$|\$|USD|DOP|EUR)\s*\d"
+    r"|\d+(?:[.,]\d+)?\s*%"
+    r"|\b(?:por\s+ciento|percent(?:age)?|bcr|roi|auc|odds\s+ratio|p-?value)\b"
+    r"|(?:[ZzTtPp]|chi2|\bOR\b|\bBCR\b|\br\b|\bn\b)\s*[=<>≤≥]\s*[-+]?\d"
+    r"|\b\d+[.,]\d+(?:[.,]\d+)*\b"
+    r"|\b\d+\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_CONTRADICTION_PHRASES: tuple[str, ...] = (
+    "is contradicted by",
+    "this claim is contradicted",
+    "claim is contradicted",
+    "are contradicted by",
+    "conflicts with",
+    "directly contradicts",
+    "contradicts table",
+    "contradicts the reported",
+    "contradicts the claimed",
+    "esta afirmacion es contradicha",
+    "esta afirmación es contradicha",
+    "se contradice con",
+    "entra en conflicto con",
+    "contradice directamente",
+)
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:\b(?:not|no|never|neither|without|cannot)\s+|\b(?:does|did|do|is|are|was|were)n't\s+|\bsin\s+)$",
+    re.IGNORECASE,
+)
+_NON_EXECUTED_STATUSES = {
+    "not_run",
+    "not run",
+    "insufficient_raw_data",
+    "skipped",
+    "missing",
+    "error",
+    "none",
+    "n/a",
+    "na",
+}
 _DESCRIPTIVE_HINTS = ("prop", "freq", "rate", "percent", "pct", "share", "fraction", "ratio_of", "descriptive")
 _INFERENTIAL_TOKENS = {
     "z", "z_pooled", "z_unpooled", "zscore", "z_score", "t", "t_stat", "welch_t", "chi2", "chisq",
@@ -185,12 +236,20 @@ def parse_claim_check_discrepancies(sandbox_stdout: str | None) -> dict[int, Cla
             continue
 
         reported_raw = (
-            fields.get("reported_stat") or fields.get("reported") or fields.get("reported_value")
-            or fields.get("reported_prop") or ""
+            fields.get("reported_stat")
+            or fields.get("claimed")
+            or fields.get("reported")
+            or fields.get("reported_value")
+            or fields.get("reported_prop")
+            or ""
         )
         recomputed_raw = (
-            fields.get("recomputed_stat") or fields.get("recomputed") or fields.get("recomputed_value")
-            or fields.get("recomputed_prop") or ""
+            fields.get("recomputed_stat")
+            or fields.get("computed")
+            or fields.get("recomputed")
+            or fields.get("recomputed_value")
+            or fields.get("recomputed_prop")
+            or ""
         )
         reported = _first_number(reported_raw)
         recomputed = _first_number(recomputed_raw)
@@ -203,8 +262,13 @@ def parse_claim_check_discrepancies(sandbox_stdout: str | None) -> dict[int, Cla
             kind = "descriptive" if (0.0 <= reported <= 1.0 and 0.0 <= recomputed <= 1.0) else "inferential"
         tolerance = DESCRIPTIVE_ABS_TOLERANCE if kind == "descriptive" else INFERENTIAL_ABS_TOLERANCE
 
-        # Unit-homogeneity guard: a proportion in [0, 1] must never be compared against a Z/t score > 1
-        if kind == "descriptive" and ((0.0 <= reported <= 1.0) != (0.0 <= recomputed <= 1.0)):
+        # Unit-homogeneity guard: a [0, 1] proportion must never be compared against a Z/t score > 1
+        metric_norm = metric.strip().lower()
+        is_unit_proportion = any(tok in metric_norm for tok in ("prop", "share", "fraction"))
+        if is_unit_proportion and (
+            (0.0 <= reported <= 1.0 and abs(recomputed) > 1.05)
+            or (0.0 <= recomputed <= 1.0 and abs(reported) > 1.05)
+        ):
             continue
 
         abs_diff = abs(reported - recomputed)
@@ -258,7 +322,18 @@ def _locate_published_value_citation(
     reported_literal = _NUM_RE.search(finding.reported_raw.replace(",", ""))
     needles: list[str] = []
     if reported_literal:
-        needles.append(reported_literal.group(0))
+        raw_num = reported_literal.group(0)
+        needles.append(raw_num)
+        try:
+            num_val = float(raw_num)
+            if num_val.is_integer() and abs(num_val) >= 1000:
+                comma_fmt = f"{int(num_val):,}"
+                dot_fmt = comma_fmt.replace(",", ".")
+                for candidate_fmt in (comma_fmt, dot_fmt):
+                    if candidate_fmt not in needles:
+                        needles.append(candidate_fmt)
+        except ValueError:
+            pass
     needles.extend(n for n in _NUM_RE.findall(claim_statement or "") if "." in n and n not in needles)
 
     # 1) Page hinted by CLAIM_CHECK line, if valid and containing the published value
@@ -353,6 +428,174 @@ def enforce_claim_check_contradictions(
             # No locatable manuscript anchor: never invent a page, but never allow 'Verified' either
             check.verdict = "Cannot be assessed"
             check.citations = []
+
+    current.evidence_check.sort(key=lambda c: c.claim_id)
+    return current
+
+
+# ---------------------------------------------------------------------------
+# v1.2 Fail-Closed Tabular Guardrail (Rule A) & Verdict-Rationale Coherence (Rule B)
+# ---------------------------------------------------------------------------
+def has_tabular_csv_data(manifest: dict | None, data_dir: str | Path | None = None) -> bool:
+    """Return True iff the session contains at least one .csv file in manifest['files'] or data_dir."""
+    files = (manifest or {}).get("files", {})
+    for rel_path in files:
+        if Path(rel_path).suffix.lower() == ".csv":
+            return True
+    if data_dir is not None:
+        base = Path(data_dir)
+        if base.is_dir():
+            for candidate in base.rglob("*"):
+                if candidate.is_file() and candidate.suffix.lower() == ".csv":
+                    rel_parts = candidate.relative_to(base).parts
+                    if not any(p.startswith(".") or p == "__pycache__" for p in rel_parts):
+                        return True
+    return False
+
+
+def is_quantitative_claim(statement: str | None) -> bool:
+    """Return True if a claim statement contains numeric metrics, percentages, currencies, counts, or ratios."""
+    if not statement or not statement.strip():
+        return False
+    cleaned = _BENIGN_REF_RE.sub(" ", statement)
+    return bool(_QUANTITATIVE_SIGNAL_RE.search(cleaned))
+
+
+def parse_executed_claim_checks(sandbox_stdout: str | None) -> dict[int, bool]:
+    """Return {claim_id: matched_bool} for every claim_id with a genuinely executed numeric CLAIM_CHECK."""
+    executed: dict[int, bool] = {}
+    for line_match in _CHECK_LINE_RE.finditer(sandbox_stdout or ""):
+        fields = {k.lower(): v.strip() for k, v in _KV_RE.findall(line_match.group(2))}
+        claim_num = _first_number(fields.get("claim_id") or fields.get("claim"))
+        if claim_num is None:
+            continue
+        claim_id = int(claim_num)
+
+        status_val = fields.get("status", "").strip().lower()
+        if status_val in _NON_EXECUTED_STATUSES:
+            continue
+
+        computed_raw = (
+            fields.get("computed")
+            or fields.get("recomputed_stat")
+            or fields.get("recomputed")
+            or fields.get("recomputed_value")
+            or fields.get("recomputed_prop")
+            or ""
+        )
+        if computed_raw.strip().lower() in ("", "none", "null", "nan", "n/a", "na", "not_run", "not run"):
+            continue
+        if _first_number(computed_raw) is None:
+            continue
+
+        match_raw = fields.get("match", "").strip().lower()
+        disc_raw = fields.get("discrepancy", "").strip().lower()
+        if match_raw.startswith(("true", "yes", "1")):
+            executed[claim_id] = True
+        elif match_raw.startswith(("false", "no", "0")):
+            executed[claim_id] = False
+        elif disc_raw.startswith(("no", "false", "0")):
+            executed[claim_id] = True
+        elif disc_raw.startswith(("yes", "true", "1")):
+            executed[claim_id] = False
+    return executed
+
+
+def _has_legacy_single_claim_reproduction(
+    sandbox_stdout: str | None, claims_map: dict[int, str]
+) -> bool:
+    """Compatibility helper for single-claim legacy scripts printing 'reproduced_<name>= <val>'."""
+    if len(claims_map) != 1 or not sandbox_stdout:
+        return False
+    if _CHECK_LINE_RE.search(sandbox_stdout):
+        return False
+    repro_matches = re.findall(
+        r"\breproduced_[A-Za-z0-9_]*\s*=\s*([-+]?\d+(?:\.\d+)?)", sandbox_stdout
+    )
+    if not repro_matches:
+        return False
+    only_stmt = next(iter(claims_map.values()), "")
+    stmt_floats = {
+        float(tok)
+        for tok in _NUM_RE.findall(only_stmt.replace(",", ""))
+        if tok.strip(".+-")
+    }
+    return any(abs(float(val) - sf) <= 1e-6 for val in repro_matches for sf in stmt_floats)
+
+
+def rationale_explicitly_contradicts(rationale: str | None) -> bool:
+    """Return True when rationale contains an affirmative (non-negated) explicit contradiction conclusion."""
+    if not rationale:
+        return False
+    norm = " ".join(rationale.lower().split())
+    for phrase in _EXPLICIT_CONTRADICTION_PHRASES:
+        start = 0
+        while True:
+            idx = norm.find(phrase, start)
+            if idx == -1:
+                break
+            prefix_window = norm[max(0, idx - 28):idx]
+            if not _NEGATION_PREFIX_RE.search(prefix_window):
+                return True
+            start = idx + len(phrase)
+    return False
+
+
+def enforce_post_audit_guardrails(
+    dossier: PaperDossier,
+    *,
+    sandbox_stdout: str | None,
+    manifest: dict | None,
+    data_dir: str | Path | None = None,
+    formatted_evidence: str = "",
+    claim_statements: dict[int, str] | None = None,
+    quantitative_claim_ids: set[int] | None = None,
+) -> PaperDossier:
+    """Apply deterministic post-Step-3 guardrails:
+
+    1. CLAIM_CHECK same-unit numerical contradiction enforcement.
+    2. Rule B (Verdict vs. Rationale Coherence): override 'Verified' / 'Cannot be assessed' to
+       'Contradicted' when rationale explicitly concludes a contradiction/conflict.
+    3. Rule A (Fail-Closed Tabular Guardrail): when .csv files exist in the session, downgrade any
+       quantitative claim still marked 'Verified' without an executed sandbox CLAIM_CHECK to
+       'Cannot be assessed'.
+    """
+    statements = claim_statements or {c.claim_id: c.statement for c in dossier.main_claims}
+    current = enforce_claim_check_contradictions(
+        dossier=dossier,
+        sandbox_stdout=sandbox_stdout,
+        manifest=manifest or {},
+        formatted_evidence=formatted_evidence,
+        claim_statements=statements,
+    ).model_copy(deep=True)
+
+    csv_present = has_tabular_csv_data(manifest, data_dir=data_dir)
+    executed_checks = parse_executed_claim_checks(sandbox_stdout)
+    legacy_repro = _has_legacy_single_claim_reproduction(sandbox_stdout, statements)
+    quant_ids = set(quantitative_claim_ids or set())
+
+    for check in current.evidence_check:
+        # Rule B: Coherencia Etiqueta vs. Razonamiento
+        if (
+            check.verdict in ("Verified", "Cannot be assessed")
+            and rationale_explicitly_contradicts(check.rationale)
+        ):
+            check.verdict = "Contradicted"
+
+        # Rule A: Prohibicion de 'Verified' puramente textual con datos tabulares (.csv) presentes
+        if csv_present and check.verdict == "Verified":
+            stmt = statements.get(check.claim_id, "")
+            is_quant = (check.claim_id in quant_ids) or is_quantitative_claim(stmt)
+            has_executed_check = (check.claim_id in executed_checks) or legacy_repro
+            if is_quant and not has_executed_check:
+                check.verdict = "Cannot be assessed"
+                prior = check.rationale.strip()
+                if FAIL_CLOSED_GUARDRAIL_NOTE not in prior:
+                    check.rationale = (
+                        f"{prior} {FAIL_CLOSED_GUARDRAIL_NOTE}".strip()
+                        if prior
+                        else FAIL_CLOSED_GUARDRAIL_NOTE
+                    )
 
     current.evidence_check.sort(key=lambda c: c.claim_id)
     return current
