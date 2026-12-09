@@ -2,7 +2,7 @@
 
 import asyncio
 import atexit
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import csv
 from dataclasses import dataclass, field
 import io
@@ -31,16 +31,21 @@ from pydantic import BaseModel
 from run_audit import discover_paper_folders, render_dossier_markdown
 from src.auditor import (
     CITATION_FIX_SYSTEM_INSTRUCTION,
+    MAX_STEP1_CLAIMS,
+    MIN_STEP1_CLAIMS,
     STEP1_SYSTEM_INSTRUCTION,
     STRICT_AUDITOR_SYSTEM_INSTRUCTION,
     CitationFixes,
     InitialExtraction,
-    _build_sandbox_path_map,
     _has_data_or_code_files,
     _merge_unique_entries,
+    _normalize_step1_claims,
     _strip_markdown_fences,
+    build_step1_script_directive,
     generate_with_fast_cascade,
+    get_max_step1_claims,
 )
+from src.data_catalog import EMPTY_CATALOG_MESSAGE, build_multi_table_catalog
 from src.gemini_client import (
     DEFAULT_CASCADE_MODELS,
     HTTP_TIMEOUT_MS,
@@ -55,7 +60,14 @@ from src.resource_fetcher import (
 )
 from src.sandbox import run_verification_script
 from src.schemas import Citation, PaperDossier
-from src.validator import is_citation_valid, validate_and_sanitize_dossier
+from src.validator import (
+    FAIL_CLOSED_GUARDRAIL_NOTE,
+    enforce_post_audit_guardrails,
+    is_citation_valid,
+    parse_claim_check_discrepancies,
+    parse_executed_claim_checks,
+    validate_and_sanitize_dossier,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 STATIC_DIR = PROJECT_ROOT / "static"
@@ -274,7 +286,10 @@ def _union_rects(rects: list[fitz.Rect]) -> fitz.Rect:
     return merged
 
 
-def scan_pdf_pages_with_bboxes(pdf_path: Path) -> list[dict]:
+def scan_pdf_pages_with_bboxes(
+    pdf_path: Path,
+    on_page: Callable[[dict], None] | None = None,
+) -> list[dict]:
     """Scan every PDF page for statistical values, percentages, and references with normalized bboxes."""
     scans: list[dict] = []
     with fitz.open(pdf_path) as doc:
@@ -323,15 +338,16 @@ def scan_pdf_pages_with_bboxes(pdf_path: Path) -> list[dict]:
                 if len(boxes) >= 7:
                     break
 
-            scans.append(
-                {
-                    "page": page_num,
-                    "total_pages": total_pages,
-                    "stats_count": len(stats_matches) + len(pct_matches),
-                    "refs_count": len(ref_matches),
-                    "boxes": boxes,
-                }
-            )
+            payload = {
+                "page": page_num,
+                "total_pages": total_pages,
+                "stats_count": len(stats_matches) + len(pct_matches),
+                "refs_count": len(ref_matches),
+                "boxes": boxes,
+            }
+            scans.append(payload)
+            if callable(on_page):
+                on_page(payload)
     return scans
 
 
@@ -408,6 +424,39 @@ def _format_sse(event: str, payload: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _run_with_sse_heartbeat(
+    fn: Callable[[], object],
+    *,
+    emit_fn: Callable[[str, dict], None],
+    tag: str,
+    phase_label: str,
+    interval_sec: float = 4.0,
+):
+    """Run a blocking operation while streaming periodic SSE heartbeat logs on long 25-100p documents."""
+    stop_event = threading.Event()
+    phase_start = time.perf_counter()
+
+    def _heartbeat_loop() -> None:
+        while not stop_event.wait(interval_sec):
+            elapsed = time.perf_counter() - phase_start
+            emit_fn(
+                "log",
+                {
+                    "tag": tag,
+                    "level": "info",
+                    "message": f"{phase_label} ({elapsed:.1f}s transcurridos)...",
+                },
+            )
+
+    hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+    hb_thread.start()
+    try:
+        return fn()
+    finally:
+        stop_event.set()
+        hb_thread.join(timeout=0.2)
+
+
 def _run_live_audit_pipeline(
     session: PaperSession,
     client: GeminiAuditClient,
@@ -449,7 +498,12 @@ def _run_live_audit_pipeline(
                 "message": f"Starting deterministic ingestion for '{session.paper_id}' ({session.total_pages} PDF pages)...",
             },
         )
-        ingested = ingest_paper_folder(session.folder_path)
+        ingested = _run_with_sse_heartbeat(
+            lambda: ingest_paper_folder(session.folder_path),
+            emit_fn=emit,
+            tag="INGEST",
+            phase_label=f"Extrayendo texto anclado [PAGE 1..{session.total_pages}] y tablas locales",
+        )
         manifest = {
             **ingested["manifest"],
             "files": dict(ingested["manifest"].get("files", {})),
@@ -470,8 +524,22 @@ def _run_live_audit_pipeline(
             },
         )
 
-        # Scan PDF pages with real PyMuPDF coordinates so the spider scans findings live
-        page_scans = scan_pdf_pages_with_bboxes(session.pdf_path)
+        # Stream PDF page scans incrementally with milestone logs for long (15-100p) documents
+        def _on_page_scanned(scan_payload: dict) -> None:
+            emit("page_scan", scan_payload)
+            p_num = scan_payload["page"]
+            p_tot = scan_payload["total_pages"]
+            if p_tot > 15 and (p_num % 20 == 0 or p_num == p_tot):
+                emit(
+                    "log",
+                    {
+                        "tag": "INGEST",
+                        "level": "info",
+                        "message": f"Índice visual PDF: {p_num}/{p_tot} páginas escaneadas con coordenadas...",
+                    },
+                )
+
+        page_scans = scan_pdf_pages_with_bboxes(session.pdf_path, on_page=_on_page_scanned)
         total_stats_detected = sum(p["stats_count"] + p["refs_count"] for p in page_scans)
         emit(
             "log",
@@ -481,8 +549,6 @@ def _run_live_audit_pipeline(
                 "message": f"Detected {total_stats_detected} statistical figures, percentages, and formal references across {len(page_scans)} page(s).",
             },
         )
-        for scan_payload in page_scans:
-            emit("page_scan", scan_payload)
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_fetch_root:
             staging_data_dir = Path(tmp_fetch_root) / "data"
@@ -552,44 +618,64 @@ def _run_live_audit_pipeline(
                 )
 
             has_data_or_code = _has_data_or_code_files(manifest) and data_dir is not None
+            max_claims_cap = get_max_step1_claims(manifest)
             manifest_json = json.dumps(manifest.get("files", {}), indent=2)
+            catalog_preview = build_multi_table_catalog(data_dir if has_data_or_code else None)
+            if catalog_preview != EMPTY_CATALOG_MESSAGE:
+                csv_table_count = catalog_preview.count("FILE: ")
+                has_joins = "DETECTED MULTI-TABLE JOIN KEYS:" in catalog_preview
+                join_note = " con llaves JOIN compartidas" if has_joins else ""
+                emit(
+                    "log",
+                    {
+                        "tag": "INGEST",
+                        "level": "success",
+                        "message": f"Catálogo multi-tabla listo: {csv_table_count} tabla(s) CSV inspeccionada(s) en data/{join_note}.",
+                    },
+                )
 
-            if has_data_or_code:
-                sandbox_map = _build_sandbox_path_map(manifest, data_dir)
-                sandbox_map_json = json.dumps(sandbox_map, indent=2)
-                script_directive = (
-                    "Valid data/code files exist. Generate a self-contained Python 3 verification_script "
-                    "(using only stdlib, pandas, numpy, scipy, statsmodels; NO network) that reads files "
-                    f"using these exact sandbox paths:\n{sandbox_map_json}\n"
-                    "and prints reproduced metrics/test statistics to stdout. If no tabular/numerical file "
-                    "can be executed directly in Python, set verification_script to null."
-                )
-            else:
-                script_directive = (
-                    "No executable data or code files exist beyond PDF/markdown text. Set verification_script to null."
-                )
+            script_directive = build_step1_script_directive(
+                manifest=manifest,
+                data_dir=data_dir,
+                has_data_or_code=has_data_or_code,
+            )
 
             emit(
                 "log",
                 {
                     "tag": "AUDITOR",
                     "level": "info",
-                    "message": "Step 1 (tier='fast', thinking_budget=0): Extracting main empirical claims and planning numerical verification...",
+                    "message": (
+                        f"Step 1 (tier='fast', thinking_budget=0): Extrayendo {MIN_STEP1_CLAIMS}-{max_claims_cap} "
+                        f"afirmaciones prioritarias de {session.total_pages} página(s) y generando script CLAIM_CHECK 1..N..."
+                    ),
                 },
             )
             step1_prompt = (
                 f"Paper ID: {session.paper_id}\n"
                 f"Valid manifest['files']:\n{manifest_json}\n\n"
-                f"Directive: {script_directive}\n\n"
+                f"Directive: Extract {MIN_STEP1_CLAIMS}-{max_claims_cap} primary claims prioritizing financial "
+                f"totals, rates, percentages, deadlines/terms, inferential statistics, and cross-section/table "
+                f"reconciliations ahead of purely descriptive breakdowns, ordered by first appearance (Abstract, "
+                f"then main tables). Emit a CLAIM_CHECK line for EVERY quantitative claim_id 1..N without "
+                f"skipping intermediate claims. {script_directive}\n\n"
                 f"Evidence:\n{formatted_evidence}"
             )
-            extraction = generate_with_fast_cascade(
-                client,
-                prompt=step1_prompt,
-                system_instruction=STEP1_SYSTEM_INSTRUCTION,
-                response_schema=InitialExtraction,
-                tier="fast",
-                on_switch=_on_model_switch,
+            extraction = _run_with_sse_heartbeat(
+                lambda: generate_with_fast_cascade(
+                    client,
+                    prompt=step1_prompt,
+                    system_instruction=STEP1_SYSTEM_INSTRUCTION,
+                    response_schema=InitialExtraction,
+                    tier="fast",
+                    on_switch=_on_model_switch,
+                ),
+                emit_fn=emit,
+                tag="AUDITOR",
+                phase_label=f"Step 1 en progreso: analizando {session.total_pages} página(s) y armando verificación Python",
+            )
+            extraction.main_claims = _normalize_step1_claims(
+                list(extraction.main_claims), max_claims=max_claims_cap
             )
             emit(
                 "log",
@@ -601,11 +687,7 @@ def _run_live_audit_pipeline(
                 },
             )
 
-            raw_script = (
-                extraction.verification_script
-                if (has_data_or_code and extraction.verification_script)
-                else None
-            )
+            raw_script = extraction.verification_script or None
             if raw_script and raw_script.strip():
                 clean_script = _strip_markdown_fences(raw_script)
                 emit(
@@ -617,7 +699,15 @@ def _run_live_audit_pipeline(
                         "sandbox_status": "RUNNING",
                     },
                 )
-                exec_res = run_verification_script(clean_script, data_dir=data_dir)
+                exec_res = _run_with_sse_heartbeat(
+                    lambda: run_verification_script(
+                        clean_script, data_dir=data_dir if has_data_or_code else None
+                    ),
+                    emit_fn=emit,
+                    tag="SANDBOX",
+                    phase_label="Step 2 en progreso: ejecutando reconciliación tabular en sandbox aislado",
+                )
+                executed_checks_map = parse_executed_claim_checks(exec_res.get("stdout"))
                 status_label = "PASS" if exec_res["success"] else ("TIMEOUT" if exec_res["timed_out"] else "FAIL")
                 stdout_preview = " | ".join(
                     line.strip()
@@ -630,7 +720,7 @@ def _run_live_audit_pipeline(
                         "tag": "SANDBOX",
                         "level": "success" if exec_res["success"] else "warn",
                         "message": (
-                            f"Sandbox {status_label}: {stdout_preview}"
+                            f"Sandbox {status_label} ({len(executed_checks_map)} CLAIM_CHECK evaluados): {stdout_preview}"
                             if stdout_preview
                             else f"Sandbox completed with status {status_label}."
                         ),
@@ -673,6 +763,23 @@ def _run_live_audit_pipeline(
                 [c.model_dump() for c in extraction.main_claims], indent=2
             )
             sandbox_json = json.dumps(sandbox_report, indent=2)
+            claim_check_findings = parse_claim_check_discrepancies(sandbox_report.get("stdout"))
+            binding_contradictions_json = json.dumps(
+                [
+                    {
+                        "claim_id": f.claim_id,
+                        "metric": f.metric,
+                        "kind": f.kind,
+                        "reported": f.reported_raw,
+                        "recomputed": f.recomputed_raw,
+                        "abs_diff": round(f.abs_diff, 6),
+                        "tolerance": f.tolerance,
+                        "required_verdict": "Contradicted",
+                    }
+                    for _, f in sorted(claim_check_findings.items())
+                ],
+                indent=2,
+            )
             external_notes_json = json.dumps(
                 {
                     "downloaded_files": fetch_res.downloaded_files,
@@ -689,15 +796,23 @@ def _run_live_audit_pipeline(
                 f"Extracted Main Claims:\n{claims_json}\n\n"
                 f"External Resource Resolution Notes:\n{external_notes_json}\n\n"
                 f"Isolated Sandbox Reproduction Result:\n{sandbox_json}\n\n"
+                f"BINDING Deterministic CLAIM_CHECK Discrepancies (these claim_ids MUST be 'Contradicted', "
+                f"never 'Verified'; state reported vs recomputed values and cite the exact PDF page):\n"
+                f"{binding_contradictions_json}\n\n"
                 f"Anchored Paper Evidence:\n{formatted_evidence}"
             )
-            raw_dossier = generate_with_fast_cascade(
-                client,
-                prompt=step3_prompt,
-                system_instruction=STRICT_AUDITOR_SYSTEM_INSTRUCTION,
-                response_schema=PaperDossier,
-                tier="reasoning",
-                on_switch=_on_model_switch,
+            raw_dossier = _run_with_sse_heartbeat(
+                lambda: generate_with_fast_cascade(
+                    client,
+                    prompt=step3_prompt,
+                    system_instruction=STRICT_AUDITOR_SYSTEM_INSTRUCTION,
+                    response_schema=PaperDossier,
+                    tier="reasoning",
+                    on_switch=_on_model_switch,
+                ),
+                emit_fn=emit,
+                tag="AUDITOR",
+                phase_label="Step 3 en progreso: sintetizando dossier forense y verificando citas",
             )
             raw_dossier.paper_id = session.paper_id
 
@@ -757,11 +872,36 @@ def _run_live_audit_pipeline(
                 )
                 return repaired.citations
 
-            final_dossier = validate_and_sanitize_dossier(
+            sanitized_dossier = validate_and_sanitize_dossier(
                 dossier=raw_dossier,
                 manifest=manifest,
                 fix_callback=fix_callback,
             )
+            final_dossier = enforce_post_audit_guardrails(
+                dossier=sanitized_dossier,
+                sandbox_stdout=sandbox_report.get("stdout"),
+                manifest=manifest,
+                data_dir=data_dir if has_data_or_code else None,
+                formatted_evidence=formatted_evidence,
+                claim_statements={c.claim_id: c.statement for c in extraction.main_claims},
+            )
+            fail_closed_count = sum(
+                1
+                for chk in final_dossier.evidence_check
+                if FAIL_CLOSED_GUARDRAIL_NOTE in (chk.rationale or "")
+            )
+            if fail_closed_count > 0:
+                emit(
+                    "log",
+                    {
+                        "tag": "VALIDATOR",
+                        "level": "warn",
+                        "message": (
+                            f"Fail-closed guardrail: {fail_closed_count} afirmación(es) cuantitativa(s) sin CLAIM_CHECK "
+                            f"degradada(s) a 'Cannot be assessed'."
+                        ),
+                    },
+                )
             emit(
                 "log",
                 {

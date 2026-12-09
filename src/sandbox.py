@@ -8,6 +8,8 @@ import sys
 import tempfile
 import textwrap
 
+from src.data_catalog import build_multi_table_catalog
+
 NETWORK_GUARD = """import socket as _socket
 
 _orig_socket = _socket.socket
