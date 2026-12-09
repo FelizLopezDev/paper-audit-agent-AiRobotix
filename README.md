@@ -32,8 +32,8 @@ flowchart LR
 ## 3. Instalación, Seguridad de API y Ejecución Local
 
 ```powershell
-git clone <URL_DEL_REPOSITORIO>
-cd Ai_Robotix_Hackathon
+git clone https://github.com/FelizLopezDev/paper-audit-agent-AiRobotix.git
+cd paper-audit-agent-AiRobotix
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
