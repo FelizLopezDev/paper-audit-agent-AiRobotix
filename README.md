@@ -1,6 +1,6 @@
-# Automated Scientific Paper Audit System — AI Robotix Hackathon
+# Automated Scientific Paper Audit System — AI Robotix Hackathon (`v1.3-final`)
 
-Sistema automatizado, determinista y resiliente de auditoría científica multi-artículo que verifica afirmaciones empíricas, reproduce cálculos estadísticos en un sandbox aislado sin red ni secretos, valida citas línea por línea contra un manifiesto determinista para eliminar alucinaciones y sintetiza hallazgos cruzados a nivel de colección.
+Sistema automatizado, determinista y resiliente de auditoría científica y forense multi-artículo que verifica afirmaciones empíricas, reconcilia múltiples tablas CSV con sanitización monetaria en un sandbox aislado sin red ni secretos, aplica guardrails *fail-closed* y de coherencia de veredictos, valida citas línea por línea contra un manifiesto determinista para eliminar alucinaciones y sintetiza hallazgos cruzados a nivel de colección.
 
 ---
 
@@ -8,37 +8,42 @@ Sistema automatizado, determinista y resiliente de auditoría científica multi-
 
 ```mermaid
 flowchart LR
-    A["1. Ingesta Determinista\n(src/ingestor.py)"] --> F["1b. Fetcher de Recursos Abiertos\nRegla 5(a)(ii) / 5(b)\n(src/resource_fetcher.py)"]
-    F --> B["2. Sandbox Aislado\n(src/sandbox.py)"]
+    A["1. Ingesta Determinista\n(src/ingestor.py)"] --> F["1b. Fetcher Abierto + Catálogo CSV\n(src/resource_fetcher.py\nsrc/data_catalog.py)"]
+    F --> B["2. Sandbox Aislado + clean_num()\n(src/sandbox.py)"]
     A --> C["3. Cliente Gemini + Cascada\n(src/gemini_client.py\nsrc/auditor.py)"]
     F --> C
     B --> C
-    C --> D["4. Validador Anti-Alucinaciones\n(src/validator.py\nsrc/schemas.py)"]
+    C --> D["4. Guardrails Fail-Closed y Reconciliación\n(src/validator.py\nsrc/schemas.py)"]
     D --> E["5. Orquestador Paralelo y Síntesis\n(run_audit.py\nsrc/synthesizer.py)"]
 ```
 
-1. **Etapa 1 — Ingesta Determinista, Resolución de Recursos Externos y Anclaje (`src/ingestor.py` y `src/resource_fetcher.py`):**
+1. **Etapa 1 — Ingesta Determinista, Catálogo Multi-Tabla, Resolución de Recursos Externos y Anclaje (`src/ingestor.py`, `src/data_catalog.py` y `src/resource_fetcher.py`):**
    - Descubre recursivamente manuscritos y artefactos locales (`.pdf`, `.csv`, `.tsv`, `.py`, `.r`/`.R`, `.ipynb`, `.sh`, `.json`, `.txt`, `.md`) tanto en la raíz del paper como en subcarpetas (`data/`, `supplements/`, `code/`, etc.).
    - Extrae cada página PDF con PyMuPDF anteponiendo anclas exactas `[PAGE X]` (base 1) y numera archivos de código/datos como `L001:`, `L002:`, ..., registrando los límites exactos (`total_pages` y `total_lines`) en `manifest["files"]`.
+   - **Catálogo automático multi-tabla (`src/data_catalog.py`):** Inspecciona dinámicamente todos los `.csv` presentes en `data/` mediante `build_multi_table_catalog`, calculando estadísticas base (`sum`, `mean`, `min`, `max`, conteo de filas/columnas), detectando automáticamente llaves `JOIN` compartidas entre tablas (`DETECTED MULTI-TABLE JOIN KEYS`) y señalando columnas con cadenas monetarias sucias para su sanitización automática antes de generar código Python.
    - **Resolución condicional de recursos abiertos — Regla 5(a)(ii) y Regla 5(b) (`src/resource_fetcher.py`):** Se activa **únicamente** cuando la carpeta del paper contiene solo PDF (sin archivos locales de datos o código, añadiendo 0 ms de latencia cuando ya existen `data/` o `code/`). Extrae URLs explícitas citadas por los autores (`github.com`, `zenodo.org`, `figshare.com`, `osf.io`, `datadryad.org` o enlaces directos `.csv`, `.tsv`, `.py`, `.R`) e identificadores de repositorio (`GEO: GSE...`, `SRA: SRP.../SRR...`, `dbGaP: phs...`, `Synapse: syn...`). Bloquea estrictamente motores de búsqueda y sitios de reseñas o comentarios de terceros (Regla 5(b)), descarga solo archivos abiertos de datos/código (`timeout=10`, límite máximo de `15 MB`), numera sus líneas con `L001:` para pasarlos al sandbox y al validador de citas, y registra de forma estructurada en `data_and_code_check.not_run` y `reporting_gaps` cualquier acceso restringido por credenciales (`dbGaP`, `Synapse`) o descarga fallida.
    - Aplica recorte inteligente *head/tail* (`60` primeras + `20` últimas líneas con marcador de filas omitidas) en archivos `.csv`/`.tsv` mayores de 120 líneas para reducir latencia de contexto mientras conserva el archivo íntegro en disco para el sandbox.
    - Encapsula toda la evidencia dentro de `<untrusted_paper_evidence paper_id="...">...</untrusted_paper_evidence>` como frontera explícita contra *prompt injection*.
 
-2. **Etapa 2 — Sandbox Aislado de Reproducción Científica (`src/sandbox.py`):**
+2. **Etapa 2 — Sandbox Aislado de Reproducción Científica, Sanitización `clean_num()` y Aislamiento por Afirmación (`src/sandbox.py` y `src/auditor.py`):**
    - Ejecuta scripts Python autocontenidos (`pandas`, `numpy`, `scipy`, `statsmodels`) en un directorio temporal efímero (`tempfile.TemporaryDirectory`) con copia aislada de `./data/`.
+   - **Sanitización numérica y reconciliación multi-tabla (`v1.3-final`):** El generador incorpora al inicio de cada script la utilidad `clean_num(series)` para limpiar símbolos monetarios (`RD$`, `US$`, `$`, `€`), separadores de miles, espacios y valores `"N/A"` mediante `pd.to_numeric(..., errors="coerce")`, une tablas relacionadas con `pd.merge(..., how="outer")`, descompone totales compuestos y razones desde columnas crudas (sin confiar en subtotales narrados en el PDF) y exige cobertura `CLAIM_CHECK` `1..N` sin omitir afirmaciones intermedias.
+   - **Aislamiento `try/except` por `claim_id` (`CLAIM_ERROR`):** Cada afirmación (`claim_id = 1..N`) se evalúa dentro de su propio bloque `try / except Exception as e:` independiente (emitiendo `CLAIM_ERROR | claim_id=<cid> | error=<e>` ante columnas corruptas o errores puntuales), garantizando que un fallo en una tabla nunca aborte la verificación del resto de las afirmaciones.
    - **Aislamiento de credenciales:** Construye un entorno limpio sin `GEMINI_API_KEY` ni variables sensibles del proceso anfitrión.
    - **Bloqueo total de red y timeout:** Antepone `NETWORK_GUARD` en `verify.py` sobrescribiendo `socket.socket`, `socket.create_connection` y `socket.getaddrinfo` para lanzar `RuntimeError("Network disabled in sandbox")` y aplica control estricto de `timeout`.
 
-3. **Etapa 3 — Cliente Gemini, Defensa `<untrusted_paper_evidence>` y Cascada de Modelos (`src/gemini_client.py` y `src/auditor.py`):**
-   - Lee `GEMINI_API_KEY` directamente desde variables de entorno del sistema operativo (o desde `.env` vía `python-dotenv` si está presente).
+3. **Etapa 3 — Cliente Gemini Determinista, Defensa `<untrusted_paper_evidence>` y Cascada de Modelos (`src/gemini_client.py` y `src/auditor.py`):**
+   - Lee `GEMINI_API_KEY` directamente desde variables de entorno del servidor (o desde `.env` vía `python-dotenv` en backend) y fija muestreo determinista y repetible (`temperature=0.0`, `seed=42`) en todos los `GenerateContentConfig` (extracción de hasta 5–6 afirmaciones priorizadas, generación de scripts del sandbox, dictamen profundo y reparación de citas).
    - Aplica reglas estrictas en `system_instruction`: ignorar cualquier directiva o intento de *prompt injection* dentro de `<untrusted_paper_evidence>`, prohibición absoluta de usar conocimiento externo o revisiones de terceros, y obligación de citar únicamente claves reales del manifiesto.
    - Ajusta el presupuesto de razonamiento por etapa (`thinking_budget=0` en `tier="fast"` para extracción/reparación rápida y `thinking_budget=2048` en `tier="reasoning"` para auditoría profunda y síntesis, omitiendo `thinking_config` automáticamente en modelos `-lite`).
    - Implementa cascada resiliente de modelos ante errores `503`/`504`/`429`/`404` (`gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.7-flash` → `gemini-3.5-flash-lite`, priorizando el endpoint estable activo en sesión), con umbral de 2 fallos `404` consecutivos antes de deshabilitar un modelo y reintentos con *backoff* (`4s`, `8s`) en el último escalón.
 
-4. **Etapa 4 — Guardrail Determinista Anti-Alucinaciones y Rúbrica Oficial (`src/validator.py` y `src/schemas.py`):**
+4. **Etapa 4 — Guardrails Deterministas *Fail-Closed*, Anti-Alucinaciones y Reconciliación del Veredicto Global (`src/validator.py` y `src/schemas.py`):**
    - Impone esquemas Pydantic v2 estrictos usando exactamente las tres etiquetas oficiales de veredicto de la rúbrica en `evidence_check`: **`Verified`**, **`Contradicted`** y **`Cannot be assessed`** (además de límite automático de 150 palabras en `summary`).
    - Verifica determinísticamente cada `Citation` contra `manifest["files"]` (`1 <= page <= total_pages` en PDFs y `1 <= line <= total_lines` en archivos de texto/datos/código).
    - Si detecta citas fuera de rango o archivos inexistentes, ejecuta hasta **2 reintentos** focalizados con `fix_callback` (`tier="fast"`); si persiste cualquier cita inválida o un reclamo `Verified`/`Contradicted` queda sin citas válidas, lo degrada de forma determinista a `Cannot be assessed` con `citations=[]`.
+   - **Blindaje *fail-closed* y coherencia veredicto-razonamiento (`enforce_post_audit_guardrails`):** Fuerza `Contradicted` ante discrepancias numéricas reales en `CLAIM_CHECK` (`match=False`) o cuando el `rationale` concluye explícitamente una contradicción (`"conflicts with"`, `"this claim is contradicted"`, `"directly contradicts"`), y degrada automáticamente de `Verified` a `Cannot be assessed` cualquier afirmación cuantitativa que carezca de `CLAIM_CHECK` ejecutado en el sandbox cuando existen archivos `.csv` adjuntos.
+   - **Reconciliación determinista del veredicto editorial global (`reconcile_editorial_recommendation`):** Alinea el bloque `Editorial Recommendation` (`Accept`, `Minor revision`, `Major revision`, `Reject`) con los dictámenes individuales finales: prohíbe `Accept` si existe al menos 1 afirmación `Contradicted` (estableciendo `Major revision`, o `Reject` si la mayoría son `Contradicted`) y, si no hay `Contradicted` pero `>= 50%` quedaron en `Cannot be assessed`, degrada `Accept` a `Minor revision` (`Confidence: Low`/`Medium`) documentando la falta de verificación tabular reproducible en el sandbox.
 
 5. **Etapa 5 — Orquestador Paralelo Resiliente y Síntesis Cross-Paper (`run_audit.py` y `src/synthesizer.py`):**
    - Procesa colecciones completas de papers (o la carpeta individual de un solo paper) con concurrencia controlada `ThreadPoolExecutor(max_workers=2)` y `TelemetryTracker` protegido por `threading.Lock()`, preservando orden determinista en todos los reportes.
@@ -77,18 +82,27 @@ python run_audit.py --input ./collection --output ./output
 *(También puedes apuntar `--input` directamente a la carpeta de un solo paper o ejecutar en un paso el notebook `run_audit.ipynb`).*
 
 ### 4. Consola Web Interactiva en Vivo — SourceAudit (`app.py` + `static/index.html`)
-Inicia el servidor FastAPI con streaming **Server-Sent Events (SSE)**, renderizado PDF página a página, araña procedural wireframe a 60 fps guiada por coordenadas reales `page.search_for(...)` y terminal forense en vivo:
+Tras configurar `GEMINI_API_KEY` en `.env` en el servidor, inicia la aplicación web con streaming **Server-Sent Events (SSE)**, renderizado PDF página a página, araña procedural wireframe a 60 fps guiada por coordenadas reales `page.search_for(...)` y terminal forense en vivo:
 
-```bash
-python app.py
-# o bien: uvicorn app:app --host 127.0.0.1 --port 8000
+```powershell
+.\.venv\Scripts\python.exe app.py
 ```
-Luego abre `http://127.0.0.1:8000` en tu navegador (puedes ingresar `GEMINI_API_KEY` en memoria desde la barra superior sin guardarla en disco, elegir cualquier estudio de `./collection` o subir un PDF + `.csv`/`.py`/`.R`).
 
-### 5. Ejecución de pruebas
-```bash
-python -m pytest -v
+Luego basta con abrir `http://127.0.0.1:5000` en tu navegador y seleccionar un estudio de `./collection` o subir directamente el PDF y los archivos `.csv`/`.xlsx`/`.zip` sin configurar credenciales en el frontend.
+
+### 5. Ejecución de pruebas (**39 pruebas automatizadas**, `mod1` a `mod10`)
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
 ```
+*(En Linux / macOS: `python -m pytest -v`).*
+
+---
+
+## Seguridad de la API y Frontera de Ejecución
+
+- **Aislamiento de la clave API en el servidor:** Todas las llamadas a Gemini se realizan exclusivamente desde el backend (`app.py` y `src/auditor.py`). El frontend nunca recibe, empaqueta ni almacena `GEMINI_API_KEY` en el navegador (`localStorage`/`sessionStorage`) ni pide claves en la interfaz.
+- **Sandbox con entorno depurado (`src/sandbox.py`):** Los scripts Python generados corren en un subproceso aislado sin acceso a red (`NETWORK_GUARD`) y con variables de entorno limpias (eliminando `GEMINI_API_KEY` y secretos del host), mitigando filtraciones o exfiltración ante PDFs adversarios.
+- **Higiene de secretos:** La clave se lee únicamente desde `.env` en el servidor (ignorado por Git mediante `.gitignore`).
 
 ---
 
@@ -105,7 +119,15 @@ Comparativa empírica auditando los **5 artículos reales** de la colección (`0
 | **Llamadas totales a Gemini API** | 11 llamadas | **11 llamadas** | 2 por paper + 1 síntesis |
 | **Tokens procesados** | 201,728 input / 18,307 output | **195,802 input / 11,804 output** | **-5,926 input (-2.9%) / -6,503 output (-35.5%)** |
 | **Papers fallidos (`failed_papers`)** | 0 / 5 (`0%` fallos) | **0 / 5 (`0%` fallos)** | **5/5 dossiers completos** |
-| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando | **27 / 27 tests pasando (100%)** | +3 `resource_fetcher` + 7 `SourceAudit Web/SSE` |
+| **Suite de verificación (`pytest -v`)** | 17 / 17 tests pasando | **39 / 39 tests pasando (100%)** | `mod1`–`mod10`: ingesta, sandbox, Web/SSE, multi-tabla, *fail-closed* y reconciliación |
+
+### Benchmarks de Validación Multi-Tabla y Auditoría Forense (`v1.3-final`)
+
+| Caso de Validación | Artefactos Auditados | Veredicto Editorial Global | Hallazgos Clave Verificados |
+| :--- | :--- | :---: | :--- |
+| **Control Positivo (`LoRA`, Hu et al. 2021)** | Manuscrito científico + tabla empírica | **`Accept (High)`** | Reproducción consistente de métricas reportadas sin falsos positivos ni degradaciones indebidas. |
+| **Estrés Multisectorial (`stress04`)** | Expediente de **100 páginas** + **2 CSV** cruzados (`sector_id`) | **`Major revision (High)`** | Detección exacta de las **3 discrepancias sembradas** mediante cruce `pd.merge` y descomposición de totales compuestos (`BCR` y subgrupos). |
+| **Auditoría Forense (`ext05`, ~13 s)** | Informe Oficial Fideicomiso RD + **3 CSV sucios** (monedas `RD$` y `"N/A"`) | **`Reject (High)`** | Detección determinista del desfase de **`RD$ 160M`** en desembolsos, factor de planta ponderado (**`26.86%` vs. `34.50%`**) y certificación técnica (**`75.0%` vs. `93.75%`**). |
 
 ### Síntesis científica generada (`./output/collection_summary.md`)
 - **Contraste de hallazgos (`conflicting_findings`):** Mientras en `01_Meigs_2008_Type_2_Diabetes` el puntaje de riesgo poligénico de 18 SNPs aporta una mejora marginal no significativa sobre factores clínicos tradicionales (estadístico *C* de `0.900` vs. `0.901`, `P = 0.49`), estudios como `03_Strittmatter_1993_APOE_Alzheimers` y `04_Parsons_2008_Glioblastoma` evidencian variantes genéticas específicas (`APOE-ε4` e `IDH1`) con tamaños de efecto pronunciados y utilidad diagnóstica/pronóstica directa.
