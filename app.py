@@ -876,6 +876,7 @@ def _run_live_audit_pipeline(
                 dossier=raw_dossier,
                 manifest=manifest,
                 fix_callback=fix_callback,
+                formatted_evidence=formatted_evidence,
             )
             final_dossier = enforce_post_audit_guardrails(
                 dossier=sanitized_dossier,

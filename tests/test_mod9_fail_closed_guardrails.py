@@ -155,7 +155,15 @@ def test_quantitative_claim_without_claim_check_downgrades_when_csv_exists(
                     claim_id=1,
                     verdict="Verified",
                     rationale="Matches narrative text on page 1.",
-                    citations=[_make_citation(page="1")],
+                    citations=[
+                        Citation(
+                            paper_id="stress04",
+                            location_type="page",
+                            source_file="paper.pdf",
+                            page_or_line="1",
+                            quote="Media de 8.4 puntos.",
+                        )
+                    ],
                 )
             ],
         ),
@@ -277,18 +285,18 @@ def test_qualitative_or_matched_claim_check_preserves_verified(tmp_path: Path) -
 
 
 def test_long_pdf_allows_up_to_six_claims() -> None:
-    """Verify PDFs > 15 pages permit up to 6 Step 1 claims whereas <= 15 pages cap at 5."""
+    """Verify Step 1 claim cap removes artificial 5-6 ceiling (up to 20 claims preserved)."""
     short_manifest = {"files": {"paper.pdf": {"type": "pdf", "total_pages": 15}}}
     long_manifest = {"files": {"paper.pdf": {"type": "pdf", "total_pages": 100}}}
 
-    assert get_max_step1_claims(short_manifest) == 5
-    assert get_max_step1_claims(long_manifest) == 6
+    assert get_max_step1_claims(short_manifest) == 20
+    assert get_max_step1_claims(long_manifest) == 20
 
     raw_claims = [
         ClaimItem(claim_id=i, statement=f"Quantitative claim #{i} with value {i * 10}%.")
         for i in range(1, 8)
     ]
-    assert len(_normalize_step1_claims(raw_claims, max_claims=get_max_step1_claims(short_manifest))) == 5
+    assert len(_normalize_step1_claims(raw_claims, max_claims=get_max_step1_claims(short_manifest))) == 7
     normalized_long = _normalize_step1_claims(raw_claims, max_claims=get_max_step1_claims(long_manifest))
-    assert len(normalized_long) == 6
-    assert [c.claim_id for c in normalized_long] == [1, 2, 3, 4, 5, 6]
+    assert len(normalized_long) == 7
+    assert [c.claim_id for c in normalized_long] == [1, 2, 3, 4, 5, 6, 7]

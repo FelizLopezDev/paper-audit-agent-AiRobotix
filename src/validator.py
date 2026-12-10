@@ -2,10 +2,14 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 import re
+from typing import Literal
 
 from src.schemas import Citation, ClaimVerification, PaperDossier
+
+QUOTE_APPROXIMATE_MATCH_THRESHOLD: float = 0.78
 
 # Deterministic CLAIM_CHECK tolerances (same-unit comparisons only)
 INFERENTIAL_ABS_TOLERANCE: float = 0.05  # Z, t, chi2, odds ratio, p-value: reported_stat vs recomputed_stat
@@ -72,7 +76,26 @@ _INFERENTIAL_TOKENS = {
     "p-value", "inferential",
 }
 _FILE_HEADER_RE = re.compile(r"^=== FILE: (.+?) ===\s*$", re.MULTILINE)
+_SOURCE_FILE_HEADER_RE = re.compile(
+    r"^=== FILE: ([^\n(=]+?)(?:\s*\([^\n]*\))?\s*===\s*$", re.MULTILINE
+)
 _PAGE_ANCHOR_RE = re.compile(r"^\[PAGE (\d+)\]\s*$", re.MULTILINE)
+_LINE_ANCHOR_RE = re.compile(r"^L(\d+):\s*(.*)$", re.MULTILINE)
+_QUOTE_TRANSLATION = str.maketrans(
+    {
+        "“": '"',
+        "”": '"',
+        "„": '"',
+        "«": '"',
+        "»": '"',
+        "‘": "'",
+        "’": "'",
+        "‚": "'",
+        "–": "-",
+        "—": "-",
+        "−": "-",
+    }
+)
 
 _EVIDENCE_REQUIRED_VERDICTS = {
     "Verified",
@@ -80,38 +103,222 @@ _EVIDENCE_REQUIRED_VERDICTS = {
 }
 
 
-def is_citation_valid(citation: Citation, manifest: dict) -> bool:
-    """Verify source_file exists in manifest['files'] and initial integer in page_or_line is in bounds."""
-    files = manifest.get("files", {})
+def _normalize_quote_text(text: str | None) -> str:
+    """Normalize whitespace, line-break hyphens, and typographic quotes/dashes for deterministic matching."""
+    if not text:
+        return ""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "")
+    cleaned = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", cleaned)
+    cleaned = cleaned.translate(_QUOTE_TRANSLATION)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+    return cleaned
+
+
+def _extract_file_section_from_evidence(
+    formatted_evidence: str, target_file: str
+) -> str | None:
+    """Extract the raw anchored section for target_file inside formatted_evidence."""
+    headers = list(_SOURCE_FILE_HEADER_RE.finditer(formatted_evidence))
+    for idx, hdr in enumerate(headers):
+        file_key = hdr.group(1).strip()
+        if file_key != target_file:
+            continue
+        end = headers[idx + 1].start() if (idx + 1) < len(headers) else len(formatted_evidence)
+        section = formatted_evidence[hdr.end():end]
+        closing_idx = section.rfind("</untrusted_paper_evidence>")
+        if closing_idx != -1:
+            section = section[:closing_idx]
+        return section
+    return None
+
+
+def _best_approximate_similarity(needle: str, haystack: str) -> float:
+    """Compute best SequenceMatcher similarity of needle against word/char windows in haystack."""
+    if not needle or not haystack:
+        return 0.0
+    if len(haystack) <= len(needle):
+        return SequenceMatcher(None, needle, haystack).ratio()
+
+    best = 0.0
+    q_words = needle.split()
+    s_words = haystack.split()
+    m = len(q_words)
+    if m > 0 and s_words:
+        if len(s_words) <= m:
+            best = max(best, SequenceMatcher(None, needle, " ".join(s_words)).ratio())
+        else:
+            win_sizes = sorted(
+                {
+                    max(1, m - 2),
+                    max(1, m - 1),
+                    m,
+                    min(len(s_words), m + 1),
+                    min(len(s_words), m + 2),
+                }
+            )
+            for wlen in win_sizes:
+                limit = len(s_words) - wlen + 1
+                for i in range(max(1, limit)):
+                    candidate = " ".join(s_words[i : i + wlen])
+                    matcher = SequenceMatcher(None, needle, candidate)
+                    if matcher.quick_ratio() >= max(best, QUOTE_APPROXIMATE_MATCH_THRESHOLD):
+                        ratio = matcher.ratio()
+                        if ratio > best:
+                            best = ratio
+                            if best >= 0.99:
+                                return best
+
+    # Character-window fallback (e.g. comma-delimited CSV rows without spaces)
+    n_chars = len(needle)
+    if len(haystack) > n_chars:
+        matcher_full = SequenceMatcher(None, needle, haystack)
+        longest = matcher_full.find_longest_match(0, n_chars, 0, len(haystack))
+        if longest.size > 0:
+            win_start = max(0, longest.b - longest.a - 6)
+            win_end = min(len(haystack), win_start + n_chars + 12)
+            char_ratio = SequenceMatcher(None, needle, haystack[win_start:win_end]).ratio()
+            if char_ratio > best:
+                best = char_ratio
+
+    return best
+
+
+def validate_quote_against_source(
+    citation: Citation,
+    manifest: dict,
+    formatted_evidence: str | None = None,
+) -> tuple[
+    Literal["exact_match", "approximate_match", "not_found", "invalid_reference"],
+    float,
+]:
+    """Validate citation file/page/line bounds against manifest and verify quote presence in cited block."""
+    files = (manifest or {}).get("files", {})
     if citation.source_file not in files:
-        return False
+        return ("invalid_reference", 0.0)
 
-    match = re.search(r"(\d+)", citation.page_or_line or "")
-    if match is None:
-        return False
+    nums = [int(x) for x in re.findall(r"(\d+)", citation.page_or_line or "")]
+    if not nums:
+        return ("invalid_reference", 0.0)
 
-    num = int(match.group(1))
+    num = nums[0]
     file_info = files[citation.source_file]
     file_type = file_info.get("type")
 
     if file_type == "pdf":
         total_pages = int(file_info.get("total_pages", 0))
-        return 1 <= num <= total_pages
-    if file_type == "text":
+        if not (1 <= num <= total_pages):
+            return ("invalid_reference", 0.0)
+    elif file_type == "text":
         total_lines = int(file_info.get("total_lines", 0))
-        return 1 <= num <= total_lines
+        if not (1 <= num <= total_lines):
+            return ("invalid_reference", 0.0)
+    else:
+        return ("invalid_reference", 0.0)
 
-    return False
+    if formatted_evidence is None or not formatted_evidence.strip():
+        return ("exact_match", 1.0)
+
+    q_norm = _normalize_quote_text(citation.quote)
+    q_trimmed = q_norm.strip("\"' .,;:")
+    if not q_trimmed:
+        return ("not_found", 0.0)
+
+    file_section = _extract_file_section_from_evidence(
+        formatted_evidence, citation.source_file
+    )
+    if file_section is None:
+        return ("not_found", 0.0)
+
+    if file_type == "pdf":
+        anchors = list(_PAGE_ANCHOR_RE.finditer(file_section))
+        page_excerpt: str | None = None
+        for idx, anc in enumerate(anchors):
+            if int(anc.group(1)) == num:
+                p_end = anchors[idx + 1].start() if (idx + 1) < len(anchors) else len(file_section)
+                page_excerpt = file_section[anc.end():p_end]
+                break
+        if page_excerpt is None:
+            return ("not_found", 0.0)
+        source_excerpt = page_excerpt
+    else:
+        line_map = {
+            int(m.group(1)): m.group(2)
+            for m in _LINE_ANCHOR_RE.finditer(file_section)
+        }
+        end_num = nums[1] if (len(nums) > 1 and nums[1] >= num) else num
+        win_start = max(1, num - 3)
+        win_end = end_num + 3
+        window_lines = [
+            line_map[ln] for ln in range(win_start, win_end + 1) if ln in line_map
+        ]
+        if not window_lines:
+            if "rows omitted from prompt" in file_section:
+                return ("approximate_match", 0.8)
+            return ("not_found", 0.0)
+        numbered_lines = [
+            f"L{ln:03d}: {line_map[ln]}"
+            for ln in range(win_start, win_end + 1)
+            if ln in line_map
+        ]
+        source_excerpt = "\n".join(window_lines) + "\n" + "\n".join(numbered_lines)
+
+    src_norm = _normalize_quote_text(source_excerpt)
+    if not src_norm:
+        return ("not_found", 0.0)
+
+    if q_norm in src_norm or q_trimmed in src_norm:
+        return ("exact_match", 1.0)
+
+    # Handle ellipsis-abbreviated quotes ("segment A ... segment B") within the same cited block
+    ellipsis_parts = [
+        seg.strip("\"' .,;:")
+        for seg in re.split(r"\.\.\.|…", q_trimmed)
+        if len(seg.strip("\"' .,;:")) >= 4
+    ]
+    if len(ellipsis_parts) >= 2:
+        pos = 0
+        all_in_order = True
+        for part in ellipsis_parts:
+            found_at = src_norm.find(part, pos)
+            if found_at == -1:
+                all_in_order = False
+                break
+            pos = found_at + len(part)
+        if all_in_order:
+            return ("approximate_match", 0.9)
+
+    sim = _best_approximate_similarity(q_trimmed, src_norm)
+    if sim >= QUOTE_APPROXIMATE_MATCH_THRESHOLD:
+        return ("approximate_match", round(float(sim), 4))
+    return ("not_found", round(float(sim), 4))
+
+
+def is_citation_valid(
+    citation: Citation,
+    manifest: dict,
+    formatted_evidence: str | None = None,
+) -> bool:
+    """Verify source_file/page_or_line bounds against manifest and quote fidelity when formatted_evidence is supplied."""
+    status, _ = validate_quote_against_source(
+        citation=citation,
+        manifest=manifest,
+        formatted_evidence=formatted_evidence,
+    )
+    return status in ("exact_match", "approximate_match")
 
 
 def _find_invalid_positions(
-    dossier: PaperDossier, manifest: dict
+    dossier: PaperDossier,
+    manifest: dict,
+    formatted_evidence: str | None = None,
 ) -> list[tuple[int, int, Citation]]:
     """Return (claim_idx, citation_idx, citation) for every invalid citation in evidence_check."""
     invalid: list[tuple[int, int, Citation]] = []
     for claim_idx, check in enumerate(dossier.evidence_check):
         for cit_idx, citation in enumerate(check.citations):
-            if not is_citation_valid(citation, manifest):
+            if not is_citation_valid(
+                citation, manifest, formatted_evidence=formatted_evidence
+            ):
                 invalid.append((claim_idx, cit_idx, citation))
     return invalid
 
@@ -120,18 +327,24 @@ def validate_and_sanitize_dossier(
     dossier: PaperDossier,
     manifest: dict,
     fix_callback: Callable | None = None,
+    formatted_evidence: str | None = None,
 ) -> PaperDossier:
-    """Validate all citations against manifest, retry up to 2 times via fix_callback, and downgrade remaining hallucinations."""
+    """Validate all citations against manifest & source text, retry up to 2 times via fix_callback, and downgrade remaining hallucinations."""
     current = dossier.model_copy(deep=True)
 
     if fix_callback is not None:
         for _ in range(2):
-            invalid_positions = _find_invalid_positions(current, manifest)
+            invalid_positions = _find_invalid_positions(
+                current, manifest, formatted_evidence=formatted_evidence
+            )
             if not invalid_positions:
                 break
 
             failed_citations = [cit for _, _, cit in invalid_positions]
-            fixed = fix_callback(failed_citations, manifest)
+            try:
+                fixed = fix_callback(failed_citations, manifest)
+            except Exception:
+                break
 
             if isinstance(fixed, PaperDossier):
                 current = fixed.model_copy(deep=True)
@@ -157,7 +370,8 @@ def validate_and_sanitize_dossier(
 
     for check in current.evidence_check:
         has_invalid = any(
-            not is_citation_valid(c, manifest) for c in check.citations
+            not is_citation_valid(c, manifest, formatted_evidence=formatted_evidence)
+            for c in check.citations
         )
         missing_required_citations = (
             check.verdict in _EVIDENCE_REQUIRED_VERDICTS

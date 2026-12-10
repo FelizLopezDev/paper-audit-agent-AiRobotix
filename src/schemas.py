@@ -56,6 +56,7 @@ class PaperDossier(BaseModel):
     reporting_gaps: ReportingGaps
     questions_for_authors: list[str]
     recommendation: Recommendation
+    audit_status: Literal["completed", "partially_completed", "failed"] = "completed"
 
     @field_validator("summary")
     @classmethod

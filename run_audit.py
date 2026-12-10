@@ -79,7 +79,23 @@ def build_fallback_dossier(paper_id: str, error_msg: str) -> PaperDossier:
             confidence="Low",
             justification="Submission artifacts could not be audited automatically due to file or processing errors.",
         ),
+        audit_status="failed",
     )
+
+
+def classify_dossier_execution_status(dossier: PaperDossier) -> str:
+    """Classify a PaperDossier into 'completed', 'partially_completed', or 'failed'."""
+    if dossier.audit_status == "failed":
+        return "failed"
+    checks = dossier.evidence_check
+    if not checks:
+        return "partially_completed"
+    unassessed_count = sum(1 for c in checks if c.verdict == "Cannot be assessed")
+    if (unassessed_count * 2) >= len(checks):
+        return "partially_completed"
+    if dossier.data_and_code_check.failed:
+        return "partially_completed"
+    return "completed"
 
 
 def _has_direct_pdf(folder: Path) -> bool:
@@ -227,35 +243,53 @@ def render_collection_markdown(
     summary: CollectionSummary, dossiers: list[PaperDossier]
 ) -> str:
     """Format CollectionSummary across all audited papers as Markdown."""
+    completed_count = sum(1 for d in dossiers if d.audit_status == "completed")
+    partial_count = sum(1 for d in dossiers if d.audit_status == "partially_completed")
+    failed_count = sum(1 for d in dossiers if d.audit_status == "failed")
+    manual_review = [
+        d for d in dossiers if d.audit_status in ("partially_completed", "failed")
+    ]
+
     lines: list[str] = [
         "# Cross-Paper Collection Audit Summary",
         "",
         f"**Total Papers Audited:** {len(dossiers)}",
+        f"**Execution Status:** Completed: {completed_count} | Partially Completed: {partial_count} | Failed: {failed_count}",
         "",
         "## 1. Overview of Audited Papers",
     ]
     for d in dossiers:
         lines.append(
-            f"- **`{d.paper_id}`**: {d.recommendation.verdict} "
+            f"- **`{d.paper_id}`** (`{d.audit_status}`): {d.recommendation.verdict} "
             f"(Confidence: {d.recommendation.confidence})"
         )
+
+    lines.extend(["", "## 2. Papers Requiring Manual Review"])
+    if manual_review:
+        for d in manual_review:
+            lines.append(
+                f"- **`{d.paper_id}`** (`{d.audit_status}`): {d.recommendation.verdict} — "
+                f"{d.recommendation.justification}"
+            )
+    else:
+        lines.append("- None. All audited papers completed automated verification.")
 
     lines.extend(
         [
             "",
-            "## 2. Conflicting Findings",
+            "## 3. Conflicting Findings",
             *(
                 [f"- {item}" for item in summary.conflicting_findings]
                 or ["- No conflicting findings identified."]
             ),
             "",
-            "## 3. Shared Data & Cohort Studies",
+            "## 4. Shared Data & Cohort Studies",
             *(
                 [f"- {item}" for item in summary.shared_data_studies]
                 or ["- No shared datasets or cohorts identified."]
             ),
             "",
-            "## 4. Further Evidence Needed",
+            "## 5. Further Evidence Needed",
             *(
                 [f"- {item}" for item in summary.further_evidence_needed]
                 or ["- No additional cross-collection evidence gaps noted."]
@@ -318,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
             dossier = audit_single_paper(ingested, client)
+            dossier.audit_status = classify_dossier_execution_status(dossier)
         except Exception as exc:
             failed = True
             print(
@@ -325,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                 flush=True,
             )
             dossier = build_fallback_dossier(paper_id, str(exc))
+            dossier.audit_status = classify_dossier_execution_status(dossier)
 
         json_out = output_dir / f"{paper_id}_dossier.json"
         md_out = output_dir / f"{paper_id}_dossier.md"
@@ -353,9 +389,25 @@ def main(argv: list[str] | None = None) -> int:
 
     ordered_results.sort(key=lambda item: item[0])
     dossiers: list[PaperDossier] = [item[1] for item in ordered_results]
-    failed_papers: list[str] = [
-        item[1].paper_id for item in ordered_results if item[2]
+    completed_papers: list[str] = [
+        d.paper_id for d in dossiers if d.audit_status == "completed"
     ]
+    partially_completed_papers: list[str] = [
+        d.paper_id for d in dossiers if d.audit_status == "partially_completed"
+    ]
+    failed_papers: list[str] = [
+        d.paper_id for d in dossiers if d.audit_status == "failed"
+    ]
+    manual_review_required: list[str] = [
+        d.paper_id
+        for d in dossiers
+        if d.audit_status in ("partially_completed", "failed")
+    ]
+    audit_status_counts: dict[str, int] = {
+        "completed": len(completed_papers),
+        "partially_completed": len(partially_completed_papers),
+        "failed": len(failed_papers),
+    }
 
     print(
         f"[Synthesis] Synthesizing cross-paper findings across {len(dossiers)} dossier(s)...",
@@ -400,7 +452,11 @@ def main(argv: list[str] | None = None) -> int:
         "papers_processed": num_papers,
         "avg_seconds_per_paper": avg_seconds_per_paper,
         "avg_cost_per_paper_usd": avg_cost_per_paper_usd,
+        "audit_status_counts": audit_status_counts,
+        "completed_papers": completed_papers,
+        "partially_completed_papers": partially_completed_papers,
         "failed_papers": failed_papers,
+        "manual_review_required": manual_review_required,
         "paper_ids": [d.paper_id for d in dossiers],
     }
     metrics_out = output_dir / "run_metrics.json"

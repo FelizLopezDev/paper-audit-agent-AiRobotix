@@ -31,7 +31,7 @@ Configura `.env` en el servidor (ignorado por Git): `GEMINI_API_KEY=tu_api_key_d
 - **Sandbox Depurado:** `src/sandbox.py` corre sin acceso a red y con variables de entorno limpias (sin `GEMINI_API_KEY` ni secretos del host).
 
 ```powershell
-# Ejecutar las 39 pruebas automatizadas (mod1 a mod10)
+# Ejecutar las 43 pruebas automatizadas (mod1 a mod10)
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Levantar la app web en [http://127.0.0.1:5000](http://127.0.0.1:5000) (subir PDF + CSV directamente)

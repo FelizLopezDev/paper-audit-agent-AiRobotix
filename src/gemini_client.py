@@ -13,8 +13,8 @@ from google.genai import types
 from pydantic import BaseModel
 
 DEFAULT_CASCADE_MODELS: list[str] = [
-    "gemini-3.5-flash",
     "gemini-2.5-flash",
+    "gemini-3.5-flash",
     "gemini-3.7-flash",
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
@@ -42,13 +42,17 @@ _PRICING_PER_1M_USD: dict[str, tuple[float, float]] = {
 
 @dataclass
 class TelemetryTracker:
-    """Thread-safe accumulator for Gemini API call counts, token usage, latency, and estimated USD cost."""
+    """Thread-safe accumulator for Gemini API call counts, token usage, latency, model routing, and estimated USD cost."""
 
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     elapsed_seconds: float = 0.0
     estimated_cost_usd: float = 0.0
+    models_used: list[str] = field(default_factory=list)
+    model_calls: dict[str, int] = field(default_factory=dict)
+    fallback_count: int = 0
+    call_records: list[dict] = field(default_factory=list)
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )
@@ -59,12 +63,15 @@ class TelemetryTracker:
         output_tokens: int,
         elapsed_seconds: float,
         tier: Literal["fast", "reasoning"] = "fast",
+        model_name: str | None = None,
+        fallback_used: bool = False,
     ) -> None:
         in_tok = max(0, int(input_tokens))
         out_tok = max(0, int(output_tokens))
         in_rate, out_rate = _PRICING_PER_1M_USD.get(tier, _PRICING_PER_1M_USD["fast"])
         elapsed_val = max(0.0, float(elapsed_seconds))
         cost_delta = (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
+        clean_model = model_name.strip() if isinstance(model_name, str) and model_name.strip() else None
 
         with self._lock:
             self.calls += 1
@@ -72,6 +79,23 @@ class TelemetryTracker:
             self.output_tokens += out_tok
             self.elapsed_seconds += elapsed_val
             self.estimated_cost_usd += cost_delta
+            if clean_model is not None:
+                if clean_model not in self.models_used:
+                    self.models_used.append(clean_model)
+                self.model_calls[clean_model] = self.model_calls.get(clean_model, 0) + 1
+            if fallback_used:
+                self.fallback_count += 1
+            self.call_records.append(
+                {
+                    "tier": tier,
+                    "model_name": clean_model,
+                    "fallback_used": bool(fallback_used),
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "elapsed_seconds": round(elapsed_val, 6),
+                    "estimated_cost_usd": round(cost_delta, 8),
+                }
+            )
 
     def to_dict(self) -> dict:
         with self._lock:
@@ -81,6 +105,9 @@ class TelemetryTracker:
                 "output_tokens": self.output_tokens,
                 "elapsed_seconds": round(self.elapsed_seconds, 6),
                 "estimated_cost_usd": round(self.estimated_cost_usd, 8),
+                "models_used": list(self.models_used),
+                "model_calls": dict(self.model_calls),
+                "fallback_count": self.fallback_count,
             }
 
 
@@ -257,6 +284,7 @@ class GeminiAuditClient:
 
         start_time = time.perf_counter()
         response = None
+        used_model_name: str | None = None
         last_exc: Exception | None = None
 
         fast_mode = bool(getattr(self, "fast_failover", False))
@@ -287,6 +315,7 @@ class GeminiAuditClient:
                         contents=prompt,
                         config=config,
                     )
+                    used_model_name = model_name
                     self._reset_404_streak(model_name)
                     break
                 except Exception as exc:
@@ -415,6 +444,8 @@ class GeminiAuditClient:
                 output_tokens=out_tok,
                 elapsed_seconds=elapsed,
                 tier=tier,
+                model_name=used_model_name,
+                fallback_used=bool(used_model_name and used_model_name != primary_model),
             )
 
         parsed = getattr(response, "parsed", None)

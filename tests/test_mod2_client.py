@@ -75,7 +75,7 @@ def test_429_rate_limit_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mock_sleep.call_args_list == [call(2), call(4)]
 
     called_kwargs = mock_generate.call_args.kwargs
-    assert called_kwargs["model"] == "gemini-3.5-flash"
+    assert called_kwargs["model"] == "gemini-2.5-flash"
     assert called_kwargs["config"].response_mime_type == "application/json"
     assert called_kwargs["config"].response_schema is SampleSchema
     # Deterministic, repeatable sampling on every GenerateContentConfig
@@ -123,8 +123,8 @@ def test_telemetry_cost_calculation(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert res1.score == 88
     assert res2.verdict == "Contradicted"
-    assert mock_generate.call_args_list[0].kwargs["model"] == "gemini-3.5-flash"
-    assert mock_generate.call_args_list[1].kwargs["model"] == "gemini-3.5-flash"
+    assert mock_generate.call_args_list[0].kwargs["model"] == "gemini-2.5-flash"
+    assert mock_generate.call_args_list[1].kwargs["model"] == "gemini-2.5-flash"
 
     metrics = client.telemetry.to_dict()
     assert metrics["calls"] == 2

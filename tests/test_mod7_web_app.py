@@ -393,11 +393,11 @@ def test_sse_503_congestion_switches_model_immediately_and_emits_log(
     assert mock_sleep.call_count == 0
     assert called_models == [
         "gemini-3.8-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash",
     ]
     assert (
-        "Modelo primario saturado (503); cambiando inmediatamente a gemini-3.5-flash..."
+        "Modelo primario saturado (503); cambiando inmediatamente a gemini-2.5-flash..."
         in sse_resp.text
     )
     assert "event: complete" in sse_resp.text
