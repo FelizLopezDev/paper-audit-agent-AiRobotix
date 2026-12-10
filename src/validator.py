@@ -10,6 +10,9 @@ from typing import Literal
 from src.schemas import Citation, ClaimVerification, PaperDossier
 
 QUOTE_APPROXIMATE_MATCH_THRESHOLD: float = 0.78
+APPROXIMATE_QUOTE_DEGRADED_NOTE: str = (
+    "[Quote Guardrail] Approximate quote match downgraded to 'Cannot be assessed' (strict exact_match required)."
+)
 
 # Deterministic CLAIM_CHECK tolerances (same-unit comparisons only)
 INFERENTIAL_ABS_TOLERANCE: float = 0.05  # Z, t, chi2, odds ratio, p-value: reported_stat vs recomputed_stat
@@ -183,6 +186,53 @@ def _best_approximate_similarity(needle: str, haystack: str) -> float:
     return best
 
 
+def _extract_source_segment(
+    file_type: str,
+    total_lines: int,
+    num: int,
+    nums: list[int],
+    file_section: str,
+) -> tuple[str | None, bool]:
+    """Extract the cited PDF page or text line window from file_section.
+
+    Returns (source_excerpt, is_truncated_beyond_preview).
+    """
+    if file_type == "pdf":
+        anchors = list(_PAGE_ANCHOR_RE.finditer(file_section))
+        for idx, anc in enumerate(anchors):
+            if int(anc.group(1)) == num:
+                p_end = anchors[idx + 1].start() if (idx + 1) < len(anchors) else len(file_section)
+                return (file_section[anc.end():p_end], False)
+        return (None, False)
+
+    line_map = {
+        int(m.group(1)): m.group(2)
+        for m in _LINE_ANCHOR_RE.finditer(file_section)
+    }
+    max_visible_line = max(line_map.keys(), default=0)
+    if num not in line_map and (
+        (total_lines > 200 and 201 <= num <= total_lines and max_visible_line <= 200)
+        or ("rows omitted from prompt" in file_section and 1 <= num <= total_lines)
+    ):
+        return (None, True)
+
+    end_num = nums[1] if (len(nums) > 1 and nums[1] >= num) else num
+    win_start = max(1, num - 3)
+    win_end = end_num + 3
+    window_lines = [
+        line_map[ln] for ln in range(win_start, win_end + 1) if ln in line_map
+    ]
+    if not window_lines:
+        return (None, False)
+
+    numbered_lines = [
+        f"L{ln:03d}: {line_map[ln]}"
+        for ln in range(win_start, win_end + 1)
+        if ln in line_map
+    ]
+    return ("\n".join(window_lines) + "\n" + "\n".join(numbered_lines), False)
+
+
 def validate_quote_against_source(
     citation: Citation,
     manifest: dict,
@@ -203,13 +253,13 @@ def validate_quote_against_source(
     num = nums[0]
     file_info = files[citation.source_file]
     file_type = file_info.get("type")
+    total_lines = int(file_info.get("total_lines", 0)) if file_type == "text" else 0
 
     if file_type == "pdf":
         total_pages = int(file_info.get("total_pages", 0))
         if not (1 <= num <= total_pages):
             return ("invalid_reference", 0.0)
     elif file_type == "text":
-        total_lines = int(file_info.get("total_lines", 0))
         if not (1 <= num <= total_lines):
             return ("invalid_reference", 0.0)
     else:
@@ -229,38 +279,17 @@ def validate_quote_against_source(
     if file_section is None:
         return ("not_found", 0.0)
 
-    if file_type == "pdf":
-        anchors = list(_PAGE_ANCHOR_RE.finditer(file_section))
-        page_excerpt: str | None = None
-        for idx, anc in enumerate(anchors):
-            if int(anc.group(1)) == num:
-                p_end = anchors[idx + 1].start() if (idx + 1) < len(anchors) else len(file_section)
-                page_excerpt = file_section[anc.end():p_end]
-                break
-        if page_excerpt is None:
-            return ("not_found", 0.0)
-        source_excerpt = page_excerpt
-    else:
-        line_map = {
-            int(m.group(1)): m.group(2)
-            for m in _LINE_ANCHOR_RE.finditer(file_section)
-        }
-        end_num = nums[1] if (len(nums) > 1 and nums[1] >= num) else num
-        win_start = max(1, num - 3)
-        win_end = end_num + 3
-        window_lines = [
-            line_map[ln] for ln in range(win_start, win_end + 1) if ln in line_map
-        ]
-        if not window_lines:
-            if "rows omitted from prompt" in file_section:
-                return ("approximate_match", 0.8)
-            return ("not_found", 0.0)
-        numbered_lines = [
-            f"L{ln:03d}: {line_map[ln]}"
-            for ln in range(win_start, win_end + 1)
-            if ln in line_map
-        ]
-        source_excerpt = "\n".join(window_lines) + "\n" + "\n".join(numbered_lines)
+    source_excerpt, is_truncated_preview = _extract_source_segment(
+        file_type=file_type,
+        total_lines=total_lines,
+        num=num,
+        nums=nums,
+        file_section=file_section,
+    )
+    if is_truncated_preview:
+        return ("approximate_match", 0.8)
+    if source_excerpt is None:
+        return ("not_found", 0.0)
 
     src_norm = _normalize_quote_text(source_excerpt)
     if not src_norm:
@@ -298,13 +327,13 @@ def is_citation_valid(
     manifest: dict,
     formatted_evidence: str | None = None,
 ) -> bool:
-    """Verify source_file/page_or_line bounds against manifest and quote fidelity when formatted_evidence is supplied."""
+    """Verify source_file/page_or_line bounds against manifest and require strict exact_match when formatted_evidence is supplied."""
     status, _ = validate_quote_against_source(
         citation=citation,
         manifest=manifest,
         formatted_evidence=formatted_evidence,
     )
-    return status in ("exact_match", "approximate_match")
+    return status == "exact_match"
 
 
 def _find_invalid_positions(
@@ -369,10 +398,14 @@ def validate_and_sanitize_dossier(
                     )
 
     for check in current.evidence_check:
-        has_invalid = any(
-            not is_citation_valid(c, manifest, formatted_evidence=formatted_evidence)
+        cit_statuses = [
+            validate_quote_against_source(
+                c, manifest, formatted_evidence=formatted_evidence
+            )[0]
             for c in check.citations
-        )
+        ]
+        has_invalid = any(st != "exact_match" for st in cit_statuses)
+        has_approximate = any(st == "approximate_match" for st in cit_statuses)
         missing_required_citations = (
             check.verdict in _EVIDENCE_REQUIRED_VERDICTS
             and len(check.citations) == 0
@@ -380,6 +413,15 @@ def validate_and_sanitize_dossier(
         if has_invalid or missing_required_citations:
             check.verdict = "Cannot be assessed"
             check.citations = []
+            if has_approximate and APPROXIMATE_QUOTE_DEGRADED_NOTE not in (
+                check.rationale or ""
+            ):
+                prior = (check.rationale or "").strip()
+                check.rationale = (
+                    f"{prior} {APPROXIMATE_QUOTE_DEGRADED_NOTE}".strip()
+                    if prior
+                    else APPROXIMATE_QUOTE_DEGRADED_NOTE
+                )
 
     return current
 

@@ -120,6 +120,56 @@ def test_p02_quote_validation_blocks_hallucinated_quote_and_wrong_page():
     assert sanitized.evidence_check[0].verdict == "Cannot be assessed"
     assert sanitized.evidence_check[0].citations == []
 
+    # (a) Approximate match is NOT accepted as Verified; degrades to Cannot be assessed with rationale note
+    approx_cit = Citation(
+        paper_id="demo_paper",
+        location_type="page",
+        source_file="paper.pdf",
+        page_or_line="1",
+        quote="overall case resolution rate reached 78.5% across every district",
+    )
+    status_approx, sim_approx = validate_quote_against_source(
+        approx_cit, manifest, evidence
+    )
+    assert status_approx == "approximate_match"
+    assert sim_approx >= 0.78
+
+    sanitized_approx = validate_and_sanitize_dossier(
+        _sample_dossier([approx_cit]),
+        manifest,
+        formatted_evidence=evidence,
+    )
+    assert sanitized_approx.evidence_check[0].verdict == "Cannot be assessed"
+    assert sanitized_approx.evidence_check[0].citations == []
+    assert "Approximate quote match downgraded" in sanitized_approx.evidence_check[0].rationale
+
+    # (b) Citation to L245 of a 350-line CSV truncated at L200 in formatted_evidence does not return invalid_reference
+    trunc_manifest = {
+        "files": {
+            **manifest["files"],
+            "data/large_audit.csv": {"type": "text", "total_lines": 350},
+        }
+    }
+    preview_200 = "\n".join(f"L{i:03d}: row_{i},{i * 10}" for i in range(1, 201))
+    trunc_evidence = (
+        '<untrusted_paper_evidence paper_id="demo_paper">\n'
+        "=== FILE: data/large_audit.csv ===\n"
+        f"{preview_200}\n"
+        "</untrusted_paper_evidence>"
+    )
+    beyond_preview_cit = Citation(
+        paper_id="demo_paper",
+        location_type="data_row",
+        source_file="data/large_audit.csv",
+        page_or_line="L245",
+        quote="row_245,2450",
+    )
+    status_trunc, _ = validate_quote_against_source(
+        beyond_preview_cit, trunc_manifest, trunc_evidence
+    )
+    assert status_trunc != "invalid_reference"
+    assert status_trunc == "approximate_match"
+
 
 def test_p01_dynamic_claim_extraction_preserves_more_than_six_claims_and_deduplicates():
     raw_claims = [
