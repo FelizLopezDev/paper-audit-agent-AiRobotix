@@ -83,9 +83,11 @@ def build_fallback_dossier(paper_id: str, error_msg: str) -> PaperDossier:
     )
 
 
-def classify_dossier_execution_status(dossier: PaperDossier) -> str:
+def classify_dossier_execution_status(
+    dossier: PaperDossier, execution_failed: bool = False
+) -> str:
     """Classify a PaperDossier into 'completed', 'partially_completed', or 'failed'."""
-    if dossier.audit_status == "failed":
+    if execution_failed or dossier.audit_status == "failed":
         return "failed"
     checks = dossier.evidence_check
     if not checks:
@@ -232,6 +234,7 @@ def render_dossier_markdown(dossier: PaperDossier) -> str:
             "## 7. Editorial Recommendation",
             f"- **Verdict:** {dossier.recommendation.verdict}",
             f"- **Confidence:** {dossier.recommendation.confidence}",
+            f"- **Audit Status:** {dossier.audit_status}",
             f"- **Justification:** {dossier.recommendation.justification}",
             "",
         ]
@@ -346,13 +349,16 @@ def main(argv: list[str] | None = None) -> int:
             if not has_any_pdf:
                 raise FileNotFoundError(f"No PDF manuscript found in {paper_id}")
             ingested = ingest_paper_folder(paper_dir)
+            ingested["paper_dir"] = paper_dir
             if ingested.get("data_dir") is not None:
                 print(
                     f"  [Ingest] Data/code artifacts detected for {paper_id}; sandbox verification enabled.",
                     flush=True,
                 )
             dossier = audit_single_paper(ingested, client)
-            dossier.audit_status = classify_dossier_execution_status(dossier)
+            dossier.audit_status = classify_dossier_execution_status(
+                dossier, execution_failed=False
+            )
         except Exception as exc:
             failed = True
             print(
@@ -360,7 +366,9 @@ def main(argv: list[str] | None = None) -> int:
                 flush=True,
             )
             dossier = build_fallback_dossier(paper_id, str(exc))
-            dossier.audit_status = classify_dossier_execution_status(dossier)
+            dossier.audit_status = classify_dossier_execution_status(
+                dossier, execution_failed=True
+            )
 
         json_out = output_dir / f"{paper_id}_dossier.json"
         md_out = output_dir / f"{paper_id}_dossier.md"

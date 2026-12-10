@@ -186,6 +186,94 @@ def _best_approximate_similarity(needle: str, haystack: str) -> float:
     return best
 
 
+def _resolve_disk_file_path(
+    source_file: str,
+    file_info: dict,
+    manifest: dict,
+    paper_dir: str | Path | None,
+) -> Path | None:
+    """Resolve the on-disk path of a cited manifest file using file_info['path'], paper_dir, or manifest['paper_dir']."""
+    explicit_path = file_info.get("path")
+    if explicit_path:
+        cand = Path(explicit_path)
+        if cand.is_file():
+            return cand
+
+    roots: list[Path] = []
+    if paper_dir is not None:
+        roots.append(Path(paper_dir))
+    manifest_dir = (manifest or {}).get("paper_dir")
+    if manifest_dir is not None:
+        roots.append(Path(manifest_dir))
+
+    for root in roots:
+        direct = root / source_file
+        if direct.is_file():
+            return direct
+        if root.name == "data" and source_file.startswith("data/"):
+            via_parent = root.parent / source_file
+            if via_parent.is_file():
+                return via_parent
+        by_name = root / Path(source_file).name
+        if by_name.is_file() and "/" not in source_file:
+            return by_name
+
+    return None
+
+
+def _verify_quote_against_disk_line(
+    disk_path: Path | None,
+    line_num: int,
+    q_norm: str,
+    q_trimmed: str,
+) -> tuple[Literal["exact_match", "not_found"], float]:
+    """Verify citation quote strictly against 1-based line_num of disk_path when truncated from preview."""
+    if disk_path is None or not disk_path.is_file():
+        return ("not_found", 0.0)
+
+    try:
+        lines = disk_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ("not_found", 0.0)
+
+    if not (1 <= line_num <= len(lines)):
+        return ("not_found", 0.0)
+
+    raw_line = lines[line_num - 1]
+    line_norm = _normalize_quote_text(raw_line)
+    numbered_norm = _normalize_quote_text(f"L{line_num:03d}: {raw_line}")
+    if not line_norm:
+        return ("not_found", 0.0)
+
+    if (
+        q_norm in line_norm
+        or q_trimmed in line_norm
+        or q_norm in numbered_norm
+        or q_trimmed in numbered_norm
+    ):
+        return ("exact_match", 1.0)
+
+    ellipsis_parts = [
+        seg.strip("\"' .,;:")
+        for seg in re.split(r"\.\.\.|…", q_trimmed)
+        if len(seg.strip("\"' .,;:")) >= 3
+    ]
+    if len(ellipsis_parts) >= 2:
+        pos = 0
+        all_in_order = True
+        for part in ellipsis_parts:
+            found_at = line_norm.find(part, pos)
+            if found_at == -1:
+                all_in_order = False
+                break
+            pos = found_at + len(part)
+        if all_in_order:
+            return ("exact_match", 1.0)
+
+    sim = SequenceMatcher(None, q_trimmed, line_norm).ratio()
+    return ("not_found", round(float(sim), 4))
+
+
 def _extract_source_segment(
     file_type: str,
     total_lines: int,
@@ -195,7 +283,7 @@ def _extract_source_segment(
 ) -> tuple[str | None, bool]:
     """Extract the cited PDF page or text line window from file_section.
 
-    Returns (source_excerpt, is_truncated_beyond_preview).
+    Returns (source_excerpt, needs_disk_line_lookup).
     """
     if file_type == "pdf":
         anchors = list(_PAGE_ANCHOR_RE.finditer(file_section))
@@ -209,11 +297,7 @@ def _extract_source_segment(
         int(m.group(1)): m.group(2)
         for m in _LINE_ANCHOR_RE.finditer(file_section)
     }
-    max_visible_line = max(line_map.keys(), default=0)
-    if num not in line_map and (
-        (total_lines > 200 and 201 <= num <= total_lines and max_visible_line <= 200)
-        or ("rows omitted from prompt" in file_section and 1 <= num <= total_lines)
-    ):
+    if num not in line_map and 1 <= num <= total_lines:
         return (None, True)
 
     end_num = nums[1] if (len(nums) > 1 and nums[1] >= num) else num
@@ -237,11 +321,12 @@ def validate_quote_against_source(
     citation: Citation,
     manifest: dict,
     formatted_evidence: str | None = None,
+    paper_dir: str | Path | None = None,
 ) -> tuple[
     Literal["exact_match", "approximate_match", "not_found", "invalid_reference"],
     float,
 ]:
-    """Validate citation file/page/line bounds against manifest and verify quote presence in cited block."""
+    """Validate citation file/page/line bounds against manifest and verify quote presence in cited block or disk file."""
     files = (manifest or {}).get("files", {})
     if citation.source_file not in files:
         return ("invalid_reference", 0.0)
@@ -277,17 +362,25 @@ def validate_quote_against_source(
         formatted_evidence, citation.source_file
     )
     if file_section is None:
+        if file_type == "text":
+            disk_path = _resolve_disk_file_path(
+                citation.source_file, file_info, manifest, paper_dir
+            )
+            return _verify_quote_against_disk_line(disk_path, num, q_norm, q_trimmed)
         return ("not_found", 0.0)
 
-    source_excerpt, is_truncated_preview = _extract_source_segment(
+    source_excerpt, needs_disk_lookup = _extract_source_segment(
         file_type=file_type,
         total_lines=total_lines,
         num=num,
         nums=nums,
         file_section=file_section,
     )
-    if is_truncated_preview:
-        return ("approximate_match", 0.8)
+    if needs_disk_lookup:
+        disk_path = _resolve_disk_file_path(
+            citation.source_file, file_info, manifest, paper_dir
+        )
+        return _verify_quote_against_disk_line(disk_path, num, q_norm, q_trimmed)
     if source_excerpt is None:
         return ("not_found", 0.0)
 
@@ -326,12 +419,14 @@ def is_citation_valid(
     citation: Citation,
     manifest: dict,
     formatted_evidence: str | None = None,
+    paper_dir: str | Path | None = None,
 ) -> bool:
     """Verify source_file/page_or_line bounds against manifest and require strict exact_match when formatted_evidence is supplied."""
     status, _ = validate_quote_against_source(
         citation=citation,
         manifest=manifest,
         formatted_evidence=formatted_evidence,
+        paper_dir=paper_dir,
     )
     return status == "exact_match"
 
@@ -340,13 +435,17 @@ def _find_invalid_positions(
     dossier: PaperDossier,
     manifest: dict,
     formatted_evidence: str | None = None,
+    paper_dir: str | Path | None = None,
 ) -> list[tuple[int, int, Citation]]:
     """Return (claim_idx, citation_idx, citation) for every invalid citation in evidence_check."""
     invalid: list[tuple[int, int, Citation]] = []
     for claim_idx, check in enumerate(dossier.evidence_check):
         for cit_idx, citation in enumerate(check.citations):
             if not is_citation_valid(
-                citation, manifest, formatted_evidence=formatted_evidence
+                citation,
+                manifest,
+                formatted_evidence=formatted_evidence,
+                paper_dir=paper_dir,
             ):
                 invalid.append((claim_idx, cit_idx, citation))
     return invalid
@@ -357,6 +456,7 @@ def validate_and_sanitize_dossier(
     manifest: dict,
     fix_callback: Callable | None = None,
     formatted_evidence: str | None = None,
+    paper_dir: str | Path | None = None,
 ) -> PaperDossier:
     """Validate all citations against manifest & source text, retry up to 2 times via fix_callback, and downgrade remaining hallucinations."""
     current = dossier.model_copy(deep=True)
@@ -364,7 +464,10 @@ def validate_and_sanitize_dossier(
     if fix_callback is not None:
         for _ in range(2):
             invalid_positions = _find_invalid_positions(
-                current, manifest, formatted_evidence=formatted_evidence
+                current,
+                manifest,
+                formatted_evidence=formatted_evidence,
+                paper_dir=paper_dir,
             )
             if not invalid_positions:
                 break
@@ -400,7 +503,10 @@ def validate_and_sanitize_dossier(
     for check in current.evidence_check:
         cit_statuses = [
             validate_quote_against_source(
-                c, manifest, formatted_evidence=formatted_evidence
+                c,
+                manifest,
+                formatted_evidence=formatted_evidence,
+                paper_dir=paper_dir,
             )[0]
             for c in check.citations
         ]

@@ -1,5 +1,7 @@
 """Regression tests for v1.4 hardening: quote verification, dynamic claim coverage, model telemetry, and audit status."""
 
+from pathlib import Path
+
 from src.auditor import select_and_deduplicate_claims
 from src.gemini_client import DEFAULT_CASCADE_MODELS, TelemetryTracker
 from src.schemas import (
@@ -59,7 +61,7 @@ def test_p21_default_model_and_telemetry_model_tracking():
     assert snap["fallback_count"] == 1
 
 
-def test_p02_quote_validation_blocks_hallucinated_quote_and_wrong_page():
+def test_p02_quote_validation_blocks_hallucinated_quote_and_wrong_page(tmp_path: Path):
     manifest = {
         "files": {
             "paper.pdf": {"type": "pdf", "total_pages": 2},
@@ -143,32 +145,83 @@ def test_p02_quote_validation_blocks_hallucinated_quote_and_wrong_page():
     assert sanitized_approx.evidence_check[0].citations == []
     assert "Approximate quote match downgraded" in sanitized_approx.evidence_check[0].rationale
 
-    # (b) Citation to L245 of a 350-line CSV truncated at L200 in formatted_evidence does not return invalid_reference
+    # Real on-disk verification for CSV rows > L200 truncated from formatted_evidence preview
+    csv_dir = tmp_path / "data"
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    csv_rows = [f"row_{i},{i * 10}" for i in range(1, 351)]
+    (csv_dir / "large_audit.csv").write_text(
+        "\n".join(csv_rows) + "\n", encoding="utf-8"
+    )
+
     trunc_manifest = {
         "files": {
             **manifest["files"],
             "data/large_audit.csv": {"type": "text", "total_lines": 350},
         }
     }
-    preview_200 = "\n".join(f"L{i:03d}: row_{i},{i * 10}" for i in range(1, 201))
+    preview_200 = "\n".join(f"L{i:03d}: {csv_rows[i - 1]}" for i in range(1, 201))
     trunc_evidence = (
         '<untrusted_paper_evidence paper_id="demo_paper">\n'
         "=== FILE: data/large_audit.csv ===\n"
         f"{preview_200}\n"
         "</untrusted_paper_evidence>"
     )
-    beyond_preview_cit = Citation(
+
+    # (a) Real quote at L245 with paper_dir=tmp_path -> ("exact_match", 1.0) and dossier preserves Verified
+    real_l245_cit = Citation(
         paper_id="demo_paper",
         location_type="data_row",
         source_file="data/large_audit.csv",
         page_or_line="L245",
         quote="row_245,2450",
     )
-    status_trunc, _ = validate_quote_against_source(
-        beyond_preview_cit, trunc_manifest, trunc_evidence
+    status_l245_ok, sim_l245_ok = validate_quote_against_source(
+        real_l245_cit, trunc_manifest, trunc_evidence, paper_dir=tmp_path
     )
-    assert status_trunc != "invalid_reference"
-    assert status_trunc == "approximate_match"
+    assert (status_l245_ok, sim_l245_ok) == ("exact_match", 1.0)
+    sanitized_l245_ok = validate_and_sanitize_dossier(
+        _sample_dossier([real_l245_cit]),
+        trunc_manifest,
+        formatted_evidence=trunc_evidence,
+        paper_dir=tmp_path,
+    )
+    assert sanitized_l245_ok.evidence_check[0].verdict == "Verified"
+    assert len(sanitized_l245_ok.evidence_check[0].citations) == 1
+
+    # (b) Fabricated quote at L245 with paper_dir=tmp_path -> "not_found" and degrades to Cannot be assessed
+    fake_l245_cit = Citation(
+        paper_id="demo_paper",
+        location_type="data_row",
+        source_file="data/large_audit.csv",
+        page_or_line="L245",
+        quote="row_999,999990",
+    )
+    status_l245_fake, _ = validate_quote_against_source(
+        fake_l245_cit, trunc_manifest, trunc_evidence, paper_dir=tmp_path
+    )
+    assert status_l245_fake == "not_found"
+    sanitized_l245_fake = validate_and_sanitize_dossier(
+        _sample_dossier([fake_l245_cit]),
+        trunc_manifest,
+        formatted_evidence=trunc_evidence,
+        paper_dir=tmp_path,
+    )
+    assert sanitized_l245_fake.evidence_check[0].verdict == "Cannot be assessed"
+    assert sanitized_l245_fake.evidence_check[0].citations == []
+
+    # (c) Quote at L245 without file available on disk (paper_dir=None) -> "not_found" and degrades to Cannot be assessed
+    status_l245_nodisk, sim_l245_nodisk = validate_quote_against_source(
+        real_l245_cit, trunc_manifest, trunc_evidence, paper_dir=None
+    )
+    assert (status_l245_nodisk, sim_l245_nodisk) == ("not_found", 0.0)
+    sanitized_l245_nodisk = validate_and_sanitize_dossier(
+        _sample_dossier([real_l245_cit]),
+        trunc_manifest,
+        formatted_evidence=trunc_evidence,
+        paper_dir=None,
+    )
+    assert sanitized_l245_nodisk.evidence_check[0].verdict == "Cannot be assessed"
+    assert sanitized_l245_nodisk.evidence_check[0].citations == []
 
 
 def test_p01_dynamic_claim_extraction_preserves_more_than_six_claims_and_deduplicates():

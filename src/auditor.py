@@ -483,6 +483,13 @@ def audit_single_paper(ingested: dict, client: GeminiAuditClient) -> PaperDossie
         "files": dict(ingested["manifest"].get("files", {})),
     }
     data_dir: Path | None = ingested.get("data_dir")
+    raw_paper_dir = ingested.get("paper_dir") or manifest.get("paper_dir")
+    if raw_paper_dir is not None:
+        paper_dir: Path | None = Path(raw_paper_dir)
+    elif data_dir is not None:
+        paper_dir = data_dir.parent if data_dir.name == "data" else data_dir
+    else:
+        paper_dir = None
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_fetch_root:
         staging_data_dir = Path(tmp_fetch_root) / "data"
@@ -505,6 +512,8 @@ def audit_single_paper(ingested: dict, client: GeminiAuditClient) -> PaperDossie
                 )
             if fetch_res.data_dir is not None:
                 data_dir = fetch_res.data_dir
+                if paper_dir is None:
+                    paper_dir = Path(tmp_fetch_root)
 
         has_data_or_code = _has_data_or_code_files(manifest) and data_dir is not None
         max_claims_cap = get_max_step1_claims(manifest)
@@ -674,6 +683,7 @@ def audit_single_paper(ingested: dict, client: GeminiAuditClient) -> PaperDossie
             manifest=manifest,
             fix_callback=fix_callback,
             formatted_evidence=formatted_evidence,
+            paper_dir=paper_dir,
         )
 
         # Deterministic, model-independent post-Step-3 guardrails:
