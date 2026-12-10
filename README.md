@@ -1,11 +1,11 @@
-# SourceAudit — Auditoría Científica y Forense Determinista
+# SourceAudit — Auditoría Científica y Forense Reproducible
 
 **Video Demostrativo:** https://www.youtube.com/watch?v=DDh5Ugwon7c  
 **Caso de Prueba Multi-Tabla:** `external_test/` (informe sintético MIP-RD y 3 tablas CSV)
 
 ## 1. Descripción
 
-SourceAudit audita de forma determinista (`temperature=0.0`, `seed=42`) artículos científicos e informes PDF contrastándolos frente a una o múltiples tablas CSV reales. Reproduce cada cálculo desde cero en un sandbox Python aislado (sin red ni secretos), anclando páginas y líneas exactas (`[PAGE X]` / `L001:`) para impedir alucinaciones. Sus guardrails *fail-closed* bloquean cifras sin respaldo tabular ejecutable y reconcilian los dictámenes individuales (`Verified`, `Contradicted`, `Cannot be assessed`) con el veredicto editorial global.
+SourceAudit audita de forma reproducible (`temperature=0.0`, `seed=42`) artículos científicos e informes PDF contrastándolos frente a una o múltiples tablas CSV reales. Reproduce cada cálculo desde cero en un sandbox Python aislado (sin red ni secretos), anclando páginas y líneas exactas (`[PAGE X]` / `L001:`) para impedir alucinaciones. Sus guardrails deterministas en Python (*fail-closed*) bloquean cifras sin respaldo tabular ejecutable y reconcilian los dictámenes individuales (`Verified`, `Contradicted`, `Cannot be assessed`) con el veredicto editorial global.
 
 ## 2. Arquitectura y Flujo del Sistema
 
@@ -42,7 +42,7 @@ Configura `.env` en el servidor (ignorado por Git): `GEMINI_API_KEY=tu_api_key_d
 
 - **Modelos:** Gemini 2.5 Flash como motor principal con rotación automática de respaldo ante límites de cuota (`429`).
 - **Tiempo promedio:** ~10–18 s en auditorías multi-CSV (2–32 págs.) y ~45–65 s en expedientes de 100 páginas.
-- **Costo estimado:** Entre ~US$ 0.002 y US$ 0.015 por documento, según extensión en tokens.
+- **Costo estimado:** Entre `~US$ 0.002` y `~US$ 0.015` por documento según extensión en tokens (cálculo estimado generado por `TelemetryTracker` en `src/gemini_client.py` a partir del conteo de tokens de entrada/salida y las tarifas públicas por millón de tokens de Gemini Flash, no de facturación directa).
 
 | Benchmark | Artefactos | Veredicto Global | Hallazgos Verificados |
 | :--- | :--- | :---: | :--- |
@@ -54,11 +54,12 @@ Configura `.env` en el servidor (ignorado por Git): `GEMINI_API_KEY=tu_api_key_d
 ## 5. Caso de Fallo Documentado: Varianza de Recall en Ejecuciones Repetidas (A/A/A)
 
 - **Síntoma observado:** Durante las pruebas de repetibilidad ejecutando el mismo documento varias veces consecutivas (ensayos A/A/A), el agente presentó alta varianza en el *recall* de extracción y resultados inconsistentes entre corridas: en algunas ejecuciones detectaba todas las discrepancias numéricas y en otras las omitía (falsos negativos) al seleccionar afirmaciones de forma estocástica y mezclar prosa descriptiva con métricas críticas.
-- **Causa raíz:** Muestreo no determinista en la generación y ausencia de un criterio estricto de priorización sobre afirmaciones cuantitativas verificables frente a texto narrativo.
+- **Causa raíz:** Muestreo estocástico en la generación del LLM y ausencia de un criterio estricto de priorización sobre afirmaciones cuantitativas verificables frente a texto narrativo.
 - **Mitigación implementada:**
-  1. **Muestreo determinista:** Se fijaron `temperature=0.0` y `seed=42` en la configuración de llamadas al modelo para estabilizar la selección entre corridas repetidas.
+  1. **Muestreo reproducible:** Se fijaron `temperature=0.0` y `seed=42` en la configuración de llamadas al modelo para estabilizar la selección entre corridas repetidas.
   2. **Política de materialidad estadística (Step 1):** Se restringió la extracción para priorizar de forma exhaustiva estadísticos cuantitativos, proporciones y pruebas inferenciales susceptibles de verificación tabular, descartando prosa narrativa sin impacto empírico.
 - **Resultado y límite residual:** La varianza entre ejecuciones consecutivas A/A/A se redujo drásticamente, estabilizando el *recall* en expedientes multi-tabla; como límite residual, si la API aplica *rate limiting* (`429`) y fuerza rotación hacia un modelo de respaldo ligero, las fórmulas ponderadas complejas pueden requerir descomposición explícita, escenario protegido mediante los guardrails *fail-closed* (`Cannot be assessed`).
+- **Alcance de reproducibilidad vs. determinismo:** Gemini no garantiza salidas bit a bit idénticas aun con `temperature=0.0` y `seed=42`; por eso el sistema aplica guardrails deterministas en Python (`CLAIM_CHECK`, verificación textual `exact_match` y reconciliación de veredictos) que no dependen de que el modelo sea determinista.
 
 ---
 
